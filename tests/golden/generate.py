@@ -41,11 +41,13 @@ SEED = "42"
 # VOLATILE_ROOT_KEYS mask only at the report root — e.g. top-level duration_s is
 # the *measured* wall time, while scenario.steps[N].duration_s is config and
 # must stay pinned.
-VOLATILE_JSON_KEYS = {"generated", "peak_pps", "pps_achieved", "total_packets"}
+VOLATILE_JSON_KEYS = {"generated", "peak_pps", "pps_achieved", "total_packets",
+                      "binary"}  # binary: the stub's absolute path is env-dependent
 VOLATILE_ROOT_KEYS = {"duration_s"}
 VOLATILE_CSV_COLS = {
     "pps_achieved", "nccl_busbw", "nccl_degradation_pct",
     "nic_tx_packets", "nic_tx_dropped", "nic_tx_errors",
+    "nccl_binary",
 }
 
 # --- canonical --diff inputs (verbatim from tests/run-all.sh section 14) ---
@@ -111,6 +113,11 @@ def normalize_json(obj, path=""):
         for k, v in obj.items():
             child = f"{path}.{k}" if path else k
             volatile = k in VOLATILE_JSON_KEYS or (path == "" and k in VOLATILE_ROOT_KEYS)
+            # A scenario `file` is pinned when it names a repo-relative
+            # fixture (examples/ci-smoke.tco) but volatile when the case
+            # materialized it into a harness temp dir (absolute path).
+            if k == "file" and isinstance(v, str) and v.startswith("/"):
+                volatile = True
             out[k] = "@@volatile@@" if volatile else normalize_json(v, child)
         return out
     if isinstance(obj, list):
@@ -134,6 +141,39 @@ def normalize_csv(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
+DEG_TCO = "mac 1000 1 nccl\npfc 1000 1 nccl\n"
+
+# Stub nccl-tests binaries (mirrors tests/run-all.sh sections 23-24).  The
+# drop stub keeps a call counter so sweep/scenario stages see a falling
+# busbw; the harness gives every invocation a fresh directory, which resets
+# the counter deterministically.
+STUB_DROP = """#!/bin/bash
+n=$(cat "{cnt}"); echo $((n+1)) > "{cnt}"
+echo "#   size  count  type  redop  time  algbw  busbw  #wrong"
+if [ "$n" -eq 0 ]; then bw=100.0; else bw=10.0; fi
+echo "  33554432  8388608  float  sum  820.5  40.89  $bw  0"
+"""
+STUB_FLAT = """#!/bin/bash
+echo "#hdr"
+echo "  33554432  8388608  float  sum  820.5  40.89  100.0  0"
+"""
+STUB_INF = """#!/bin/bash
+echo "#hdr"
+echo "  33554432  8388608  float  sum  820.5  40.89  inf  0"
+echo "  16777216  4194304  float  sum  410.2  20.10  nan  0"
+"""
+
+
+def _make_stub(tmpdir: str, name: str, body: str) -> str:
+    p = os.path.join(tmpdir, name)
+    with open(p, "w") as f:
+        f.write(body.format(cnt=os.path.join(tmpdir, name + ".calls")))
+    os.chmod(p, 0o755)
+    with open(os.path.join(tmpdir, name + ".calls"), "w") as f:
+        f.write("0\n")
+    return p
+
+
 def resolve_argv(argv: list[str], tmpdir: str) -> list[str]:
     out = []
     for a in argv:
@@ -142,6 +182,17 @@ def resolve_argv(argv: list[str], tmpdir: str) -> list[str]:
             with open(p, "w") as f:
                 f.write(BAD_TCO)
             out.append(p)
+        elif a == "{tmp_deg_tco}":
+            p = os.path.join(tmpdir, "deg.tco")
+            with open(p, "w") as f:
+                f.write(DEG_TCO)
+            out.append(p)
+        elif a == "{stub_drop}":
+            out.append(_make_stub(tmpdir, "nccl-drop.sh", STUB_DROP))
+        elif a == "{stub_flat}":
+            out.append(_make_stub(tmpdir, "nccl-flat.sh", STUB_FLAT))
+        elif a == "{stub_inf}":
+            out.append(_make_stub(tmpdir, "nccl-inf.sh", STUB_INF))
         elif a.startswith("{diff_dir}/"):
             out.append(os.path.join(GOLDEN_DIR, "diff-inputs", a[len("{diff_dir}/"):]))
         elif a == "{examples_dir}/":
@@ -248,6 +299,32 @@ def build_cases() -> list[dict]:
                   "argv": ["--dry-run", "-M", "arp",
                            "--sweep", "1000:2000:1000:1", "--seed", s],
                   "expect_exit": 0})
+    # NCCL-stub sweep/scenario variants (mirrors tests/run-all.sh §23-24):
+    # degradation trip → exit 2 + halted_early, flat control, and the
+    # non-finite-row filter.
+    cases.append({"id": "report-sweep-nccl-deg", "kind": "report",
+                  "argv": ["--dry-run", "-M", "mac",
+                           "--sweep", "1000:3000:1000:1", "--seed", "1",
+                           "--nccl-binary", "{stub_drop}",
+                           "--stop-on-degradation", "30"],
+                  "expect_exit": 2})
+    cases.append({"id": "report-sweep-nccl-flat", "kind": "report",
+                  "argv": ["--dry-run", "-M", "mac",
+                           "--sweep", "1000:2000:1000:1", "--seed", "1",
+                           "--nccl-binary", "{stub_flat}",
+                           "--stop-on-degradation", "30"],
+                  "expect_exit": 0})
+    cases.append({"id": "report-sweep-nccl-inf", "kind": "report",
+                  "argv": ["--dry-run", "-M", "mac",
+                           "--sweep", "1000:2000:1000:1", "--seed", "1",
+                           "--nccl-binary", "{stub_inf}"],
+                  "expect_exit": 0})
+    cases.append({"id": "report-scenario-nccl-deg", "kind": "report",
+                  "argv": ["--dry-run", "--scenario", "{tmp_deg_tco}",
+                           "--seed", "1",
+                           "--nccl-binary", "{stub_drop}",
+                           "--stop-on-degradation", "30"],
+                  "expect_exit": 2})
     exit_cases = [
         ("exit-version", ["--version"], 0),
         ("exit-help", ["--help"], 0),

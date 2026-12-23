@@ -1,0 +1,27 @@
+{
+  "generated": "2026-12-23T07:53:58Z",
+  "interface": "dry-run",
+  "mode": "mac",
+  "threads": 1,
+  "pps_target": 2000,
+  "packet_size": 60,
+  "duration_s": 3,
+  "total_packets": 3011,
+  "peak_pps": 1591,
+  "sweep": {
+    "start": 1000,
+    "end": 2000,
+    "step": 1000,
+    "hold_s": 1,
+    "steps": [
+      {"pps_target": 1000, "pps_achieved": 597},
+      {"pps_target": 2000, "pps_achieved": 1591}
+    ]
+  },
+  "scenario": null,
+  "nccl": {
+    "binary": "/tmp/stubs/inf.sh",
+    "runs": 0
+  },
+  "nic_stats": null
+}

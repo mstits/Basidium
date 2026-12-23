@@ -1,0 +1,34 @@
+{
+  "generated": "2026-12-23T07:53:53Z",
+  "interface": "dry-run",
+  "mode": "mac",
+  "threads": 1,
+  "pps_target": 2000,
+  "packet_size": 60,
+  "duration_s": 2,
+  "total_packets": 3007,
+  "peak_pps": 2381,
+  "sweep": {
+    "start": 1000,
+    "end": 3000,
+    "step": 1000,
+    "hold_s": 1,
+    "nccl_baseline_busbw": 100.00,
+    "halted_early": true,
+    "steps_planned": 3,
+    "steps": [
+      {"pps_target": 1000, "pps_achieved": 625, "nccl_busbw": 100.00, "nccl_degradation_pct": 0.0},
+      {"pps_target": 2000, "pps_achieved": 1618, "nccl_busbw": 10.00, "nccl_degradation_pct": -90.0}
+    ]
+  },
+  "scenario": null,
+  "nccl": {
+    "binary": "/tmp/stubs/drop.sh",
+    "last_busbw_gbps": 10.00,
+    "last_algbw_gbps": 40.89,
+    "baseline_busbw_gbps": 100.00,
+    "degradation_pct": -90.0,
+    "runs": 1
+  },
+  "nic_stats": null
+}

@@ -1,0 +1,32 @@
+{
+  "generated": "2026-12-23T07:54:00Z",
+  "interface": "dry-run",
+  "mode": "pfc",
+  "threads": 1,
+  "pfc_priority": 3,
+  "pfc_quanta": 65535,
+  "pps_target": 1000,
+  "packet_size": 60,
+  "duration_s": 2,
+  "total_packets": 2006,
+  "peak_pps": 1416,
+  "sweep": null,
+  "scenario": {
+    "name": "deg",
+    "file": "/tmp/stubs/deg.tco",
+    "nccl_baseline_busbw": 100.00,
+    "steps": [
+      {"mode": "mac", "pps_target": 1000, "duration_s": 1, "pps_achieved": 589, "nccl_busbw": 100.00, "nccl_degradation_pct": 0.0},
+      {"mode": "pfc", "pps_target": 1000, "duration_s": 1, "pps_achieved": 1000, "nccl_busbw": 10.00, "nccl_degradation_pct": -90.0}
+    ]
+  },
+  "nccl": {
+    "binary": "/tmp/stubs/drop.sh",
+    "last_busbw_gbps": 10.00,
+    "last_algbw_gbps": 40.89,
+    "baseline_busbw_gbps": 100.00,
+    "degradation_pct": -90.0,
+    "runs": 1
+  },
+  "nic_stats": null
+}

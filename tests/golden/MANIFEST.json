@@ -341,6 +341,86 @@
       "csv_sha256": "457e341b952eb29f63622410366774dab86406175504854f7ecbbcfbf299e75e"
     },
     {
+      "id": "report-sweep-nccl-deg",
+      "kind": "report",
+      "argv": [
+        "--dry-run",
+        "-M",
+        "mac",
+        "--sweep",
+        "1000:3000:1000:1",
+        "--seed",
+        "1",
+        "--nccl-binary",
+        "{stub_drop}",
+        "--stop-on-degradation",
+        "30"
+      ],
+      "expect_exit": 2,
+      "exit": 2,
+      "json_sha256": "4ce21b881cde9dff3cfed1b37877251c936b5a193eb5c958a1503cb122b82e5c",
+      "csv_sha256": "def03c34fb86fc7803a95fc3df3c23d2db9a486d35c1d8847049d1d9c26559c5"
+    },
+    {
+      "id": "report-sweep-nccl-flat",
+      "kind": "report",
+      "argv": [
+        "--dry-run",
+        "-M",
+        "mac",
+        "--sweep",
+        "1000:2000:1000:1",
+        "--seed",
+        "1",
+        "--nccl-binary",
+        "{stub_flat}",
+        "--stop-on-degradation",
+        "30"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "json_sha256": "843eab71a268c86ca76def491678cee62bf7cb60db65a5de807641de09b8c559",
+      "csv_sha256": "def03c34fb86fc7803a95fc3df3c23d2db9a486d35c1d8847049d1d9c26559c5"
+    },
+    {
+      "id": "report-sweep-nccl-inf",
+      "kind": "report",
+      "argv": [
+        "--dry-run",
+        "-M",
+        "mac",
+        "--sweep",
+        "1000:2000:1000:1",
+        "--seed",
+        "1",
+        "--nccl-binary",
+        "{stub_inf}"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "json_sha256": "b7f965cdc64429dae0222e598d769819606904c513c1183c3699e4093d3ab727",
+      "csv_sha256": "def03c34fb86fc7803a95fc3df3c23d2db9a486d35c1d8847049d1d9c26559c5"
+    },
+    {
+      "id": "report-scenario-nccl-deg",
+      "kind": "report",
+      "argv": [
+        "--dry-run",
+        "--scenario",
+        "{tmp_deg_tco}",
+        "--seed",
+        "1",
+        "--nccl-binary",
+        "{stub_drop}",
+        "--stop-on-degradation",
+        "30"
+      ],
+      "expect_exit": 2,
+      "exit": 2,
+      "json_sha256": "76108c24d8d1ea4b898e6f2dffe2ac0c64b797cd03d4ffb73f91f7ee455d7c66",
+      "csv_sha256": "658b73ddbaa8397e29f789e594431c07e9e1e6560abdd61ec4dcd0b62a3c9e24"
+    },
+    {
       "id": "exit-version",
       "kind": "exit",
       "argv": [
