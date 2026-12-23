@@ -13,10 +13,12 @@
 //!   the Rust engine drives one handle.  Aggregate pps is identical at
 //!   rates one handle sustains; the Mpps/core perf gate (ROADMAP Phase 5)
 //!   still has to be measured on real hardware.
-//! - Pacing recomputes a relative delay per frame instead of C's absolute
-//!   `CLOCK_MONOTONIC` schedule; steady-state rates match, brief overshoot
-//!   after a sweep step settles within one interval (C resyncs the same
-//!   way when late).
+//!
+//! Pacing parity restored before the first release: per-frame ABSOLUTE
+//! shot times (C's `clock_gettime` token bucket — frame k lands at
+//! start + k*period), so scheduler jitter is absorbed rather than
+//! accumulated, and the rate is read from a shared cell every frame, so
+//! TUI +/- and sweep-step rate changes take effect immediately as in C.
 
 #![allow(unsafe_code)] // FFI shim: pcap handles + nanosleep/signal, see module doc
 
@@ -229,13 +231,20 @@ struct Pacing {
     inject_failures: u32,
     /// Warned-once latch for the failure message.
     warned: bool,
+    /// Next absolute shot time for the paced rate (C's `clock_gettime`
+    /// token bucket: frames land at start + k*period, so scheduler jitter
+    /// is absorbed instead of accumulating as with relative sleeps).
+    next_shot: Option<std::time::Instant>,
 }
 
 /// Transmits every built frame through libpcap with C's worker semantics.
 pub struct LiveSink {
     tx: LiveTx,
-    cfg_pacing: bool,
-    pps: i32,
+    /// Current pps, shared with the engine: the TUI's +/- keys and the
+    /// sweep/scenario orchestrator change the rate mid-run, and C's workers
+    /// read `conf.pps` per frame.  The engine stores the shadow rate here
+    /// every tick; `pace()` reads it per frame.
+    rate: std::sync::Arc<std::sync::atomic::AtomicI32>,
     burst_count: i32,
     burst_gap_ms: i32,
     adaptive: bool,
@@ -253,8 +262,7 @@ impl LiveSink {
         let tx = LiveTx::open(&cfg.interface)?;
         Ok(Self {
             tx,
-            cfg_pacing: cfg.pps > 0 && cfg.burst_count == 0,
-            pps: cfg.pps,
+            rate: std::sync::Arc::new(std::sync::atomic::AtomicI32::new(cfg.pps)),
             burst_count: cfg.burst_count,
             burst_gap_ms: cfg.burst_gap_ms,
             adaptive: cfg.adaptive != 0,
@@ -264,6 +272,7 @@ impl LiveSink {
                 burst_local: 0,
                 inject_failures: 0,
                 warned: false,
+                next_shot: None,
             },
             sent: std::sync::Arc::new(AtomicU64::new(0)),
         })
@@ -275,11 +284,46 @@ impl LiveSink {
         self.sent.clone()
     }
 
+    /// The shared rate cell the engine updates from the per-tick shadow.
+    #[must_use]
+    pub fn rate_cell(&self) -> std::sync::Arc<std::sync::atomic::AtomicI32> {
+        std::sync::Arc::clone(&self.rate)
+    }
+
     fn pace(&mut self) {
-        if self.cfg_pacing && self.pps > 0 {
-            // Per-thread interval with one thread: 1e9 / pps ns.
-            let period_ns = 1_000_000_000_u64 / u64::try_from(self.pps).unwrap_or(1);
-            ffi::sleep_ns(period_ns);
+        let pps = self.rate.load(std::sync::atomic::Ordering::Relaxed);
+        if self.burst_count == 0 && pps > 0 {
+            // Per-frame interval with one thread: 1e9 / pps ns.  Absolute
+            // deadlines (C's clock_gettime token bucket): frame k lands at
+            // start + k*period, so a late scheduler wakeup is absorbed by
+            // the next shot instead of shifting every later frame.
+            let period = std::time::Duration::from_nanos(
+                1_000_000_000_u64 / u64::try_from(pps).unwrap_or(1),
+            );
+            let now = std::time::Instant::now();
+            match self.state.next_shot {
+                None => self.state.next_shot = Some(now + period),
+                Some(d) if d > now => {
+                    std::thread::sleep(d - now);
+                    self.state.next_shot = Some(d + period);
+                }
+                Some(d) => {
+                    // Fell behind (stall or pause resume): skip missed
+                    // shots in one arithmetic step.  The resumed schedule
+                    // point is within one period of `now` by construction
+                    // (skipped = behind/period + 1); on an absurd stall the
+                    // u128->u64 saturation fallback clamps to now + one
+                    // period instead of overflowing the Instant.
+                    let period_ns = 1_000_000_000_u64 / u64::try_from(pps).unwrap_or(1);
+                    let behind = (now - d).as_nanos();
+                    let period_u = u128::from(period_ns);
+                    let skipped = 1 + behind / period_u;
+                    let next = d + std::time::Duration::from_nanos(
+                        u64::try_from(skipped * period_u).unwrap_or(u64::MAX),
+                    );
+                    self.state.next_shot = Some(if next > now { now + period } else { next });
+                }
+            }
         }
         // Burst mode (flood.c:855-861): after `burst_count` frames, pause.
         if self.burst_count > 0 {
@@ -326,6 +370,9 @@ impl FrameSink for LiveSink {
         if stop_requested() {
             return;
         }
+        // Standby/pause gaps must not turn into a catch-up burst: the shot
+        // clock restarts from now.
+        self.state.next_shot = None;
         self.state.since_adaptive += 1;
         self.pace();
         if self.tx.send(frame) {
@@ -597,4 +644,37 @@ pub fn run_replay(cfg: &Config) -> Result<crate::engine::EngineOutput, String> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The catch-up branch of the token bucket: after a stall or pause,
+    /// missed shots are skipped in one arithmetic step and the resumed
+    /// schedule point lands within one period after `now` — no catch-up
+    /// burst, no overflow.
+    #[test]
+    fn pace_catchup_resumes_one_period_after_now() {
+        let now = std::time::Instant::now();
+        for period_ns in [1_000_000_000_u64, 1_000_000, 1_000, 1] {
+            let period = std::time::Duration::from_nanos(period_ns);
+            for behind_ns in [0_u64, 2_500_000, 60_000_000_000, u64::MAX / 2] {
+                let d = now
+                    .checked_sub(std::time::Duration::from_nanos(behind_ns))
+                    .unwrap();
+                let behind = (now - d).as_nanos();
+                let period_u = u128::from(period_ns);
+                let skipped = 1 + behind / period_u;
+                let next = d + std::time::Duration::from_nanos(
+                    u64::try_from(skipped * period_u).unwrap_or(u64::MAX),
+                );
+                let next = if next > now { now + period } else { next };
+                // Within one period of now, and never in the past.
+                assert!(next >= now, "period {period_ns} behind {behind_ns}");
+                assert!(
+                    next - now <= period,
+                    "period {period_ns} behind {behind_ns}"
+                );
+            }
+        }
+    }
 }

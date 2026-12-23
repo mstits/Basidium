@@ -487,6 +487,16 @@ pub struct EngineDeps<'a> {
     /// dead interface keeps the total at 0 and a `-c` budget never fills —
     /// exactly like C's warn-and-return worker.  `None` offline.
     pub sent_counter: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// Live runs: the shared rate cell (`LiveSink::rate_cell`) the engine
+    /// stores the current shadow pps into each frame, so TUI +/- and
+    /// orchestrator step rates take effect per frame like C's shared
+    /// `conf.pps`.  `None` offline (the offline pacer is engine-local).
+    pub rate_cell: Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
+    /// True when the sink sends to a live interface: selects the per-frame
+    /// emission loop (C's worker structure) over the offline window loop,
+    /// which would serialize the per-frame token bucket with the main
+    /// loop's 1-second status sleep and halve the rate.
+    pub live: bool,
     /// TUI mode: the shared live-mutation cell (C's global `conf` mutated
     /// by the TUI loop while workers read it per frame).  `None` offline.
     pub tui_cell: Option<&'a std::sync::Mutex<TuiLive>>,
@@ -507,6 +517,12 @@ pub struct TuiLive {
     pub stealth: i32,
     pub stealth_oui: [u8; 3],
     pub vlan_id: i32,
+    /// Current mode as an index into `modes::MODES` (C: `conf.mode` was a
+    /// small int shared with the workers; `Config::mode` is the `&'static
+    /// str` form — an index keeps the per-frame cell copy allocation-free).
+    /// The orchestrator publishes the step mode here at step entry; the
+    /// TUI never writes it.
+    pub mode: u8,
     pub nccl_launch_req: bool,
     pub nccl_baseline_req: bool,
     /// Set by the engine after acting on a launch request.
@@ -524,6 +540,35 @@ pub struct TuiLive {
     pub sweep_total: i32,
     pub step_mode: String,
     pub step_remaining_s: i64,
+}
+
+/// Per-frame light apply for the live loop: copy the five worker-visible
+/// fields (C's workers read `conf.pps/mode/stealth/oui/vlan` per frame)
+/// and publish the rate into the sink's shared cell.  No NCCL service and
+/// no runner poll here — those are the per-second full apply's job
+/// (waitpid/WNOHANG per frame would eat the frame budget).
+fn apply_tui_cell_light(
+    cell: Option<&std::sync::Mutex<TuiLive>>,
+    shadow: &mut Config,
+    rate_cell: Option<&std::sync::Arc<std::sync::atomic::AtomicI32>>,
+) {
+    if let Some(rate) = rate_cell {
+        rate.store(shadow.pps, std::sync::atomic::Ordering::Relaxed);
+    }
+    let Some(cell) = cell else {
+        return;
+    };
+    let t = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    shadow.pps = t.pps;
+    shadow.stealth = t.stealth;
+    shadow.stealth_oui = t.stealth_oui;
+    shadow.vlan_id = t.vlan_id;
+    shadow.mode = crate::modes::MODES[usize::from(t.mode.min(7))];
+    if let Some(rate) = rate_cell {
+        rate.store(shadow.pps, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Apply the TUI cell to a per-tick config shadow and service NCCL keys
@@ -544,6 +589,7 @@ fn apply_tui_cell<R: NcclRunner + ?Sized>(
     cfg.stealth = t.stealth;
     cfg.stealth_oui = t.stealth_oui;
     cfg.vlan_id = t.vlan_id;
+    cfg.mode = crate::modes::MODES[usize::from(t.mode.min(7))];
     // C: the TUI calls nccl_launch/nccl_set_baseline on the shared global;
     // here the runner is engine-owned, so requests round-trip via the cell.
     if t.nccl_launch_req {
@@ -791,6 +837,49 @@ fn run_plain(
     out: &mut EngineOutput,
 ) {
     let mut last_total = 0_u64;
+    // Live runs take C's worker structure: frames pace per frame inside
+    // the sink's token bucket while this loop only samples status once per
+    // second.  Emitting a window's frames and THEN sleeping the status
+    // second would serialize the two sleeps and halve the rate — the
+    // offline window loop below stays as pinned by the golden fixtures.
+    if deps.live {
+        let mut shadow = cfg.clone();
+        let mut last_sec = deps.clock.now();
+        loop {
+            // Per-frame guards: stop latch and count budget (C flood.c:790
+            // and the worker's `total_sent < conf.count` check).  Duration
+            // is a per-second main-loop check in C — folded below.
+            if crate::live::stop_requested() {
+                break;
+            }
+            if cfg.count > 0 && !tx.budget_open() {
+                break;
+            }
+            apply_tui_cell_light(deps.tui_cell, &mut shadow, deps.rate_cell.as_ref());
+            deps.emit_frames_tick(&shadow, 1, tx);
+            let now = deps.clock.now();
+            if now == last_sec {
+                continue;
+            }
+            last_sec = now;
+            // Second boundary: full cell apply (services NCCL keys),
+            // duration check, status line.
+            apply_tui_cell(deps.tui_cell, &mut shadow, deps.nccl.as_deref_mut());
+            if cfg.session_duration > 0
+                && deps.clock.now().saturating_sub(deps.start_time)
+                    >= u64::try_from(cfg.session_duration).unwrap_or(u64::MAX)
+            {
+                break;
+            }
+            let shown = tx.total_sent - last_total;
+            last_total = tx.total_sent;
+            if shown > state.peak_pps {
+                state.peak_pps = shown;
+            }
+            emit_status(cfg, deps, state, tx, out, shown);
+        }
+        return;
+    }
     loop {
         // C's loop-top guards (basidium.c:807-818): count, duration.
         if !main_loop_continues(cfg, deps, tx) {
@@ -976,30 +1065,78 @@ fn run_step_inner(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         t.pps = pps;
+        // Publish the step mode too (C: the sweep thread wrote conf.mode;
+        // the workers read it per frame).
+        let mode_idx = crate::modes::MODES
+            .iter()
+            .position(|m| *m == cfg.mode)
+            .unwrap_or(0);
+        t.mode = u8::try_from(mode_idx).unwrap_or(0);
         t.step_mode = cfg.mode.to_string();
         t.step_remaining_s = i64::from(hold_s);
     }
     let sent_start = tx.total_sent;
     let mut last_total = sent_start;
-    for _ in 0..hold_s.max(0) {
+    if deps.live {
+        // Live hold: per-frame emission with the token bucket pacing inside
+        // the sink; the hold counts elapsed seconds on wall-clock flips.
+        // The offline window loop would serialize the two sleeps and halve
+        // the step rate (see run_plain's live branch).
         let mut shadow = cfg.clone();
         shadow.pps = pps; // the step rate, then the TUI cell may override
-        apply_tui_cell(deps.tui_cell, &mut shadow, deps.nccl.as_deref_mut());
-        if let Some(cell) = deps.tui_cell {
-            cell.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .step_remaining_s -= 1;
+        let mut last_sec = deps.clock.now();
+        let mut sec_left = i64::from(hold_s.max(0));
+        loop {
+            if sec_left <= 0
+                || crate::live::stop_requested()
+                || (cfg.count > 0 && !tx.budget_open())
+            {
+                break;
+            }
+            apply_tui_cell_light(deps.tui_cell, &mut shadow, deps.rate_cell.as_ref());
+            deps.emit_frames_tick(&shadow, 1, tx);
+            let now = deps.clock.now();
+            if now == last_sec {
+                continue;
+            }
+            last_sec = now;
+            sec_left -= 1;
+            apply_tui_cell(deps.tui_cell, &mut shadow, deps.nccl.as_deref_mut());
+            if let Some(cell) = deps.tui_cell {
+                cell.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .step_remaining_s -= 1;
+            }
+            let shown = tx.total_sent - last_total;
+            last_total = tx.total_sent;
+            if shown > state.peak_pps {
+                state.peak_pps = shown;
+            }
+            if main_loop_continues(cfg, deps, tx) {
+                emit_status(cfg, deps, state, tx, out, shown);
+            }
         }
-        let delta = tx.tick(shadow.pps);
-        deps.emit_frames_tick(&shadow, delta, tx);
-        let shown = tx.total_sent - last_total;
-        last_total = tx.total_sent;
-        if shown > state.peak_pps {
-            state.peak_pps = shown;
-        }
-        deps.clock.tick();
-        if main_loop_continues(cfg, deps, tx) {
-            emit_status(cfg, deps, state, tx, out, shown);
+    } else {
+        for _ in 0..hold_s.max(0) {
+            let mut shadow = cfg.clone();
+            shadow.pps = pps; // the step rate, then the TUI cell may override
+            apply_tui_cell(deps.tui_cell, &mut shadow, deps.nccl.as_deref_mut());
+            if let Some(cell) = deps.tui_cell {
+                cell.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .step_remaining_s -= 1;
+            }
+            let delta = tx.tick(shadow.pps);
+            deps.emit_frames_tick(&shadow, delta, tx);
+            let shown = tx.total_sent - last_total;
+            last_total = tx.total_sent;
+            if shown > state.peak_pps {
+                state.peak_pps = shown;
+            }
+            deps.clock.tick();
+            if main_loop_continues(cfg, deps, tx) {
+                emit_status(cfg, deps, state, tx, out, shown);
+            }
         }
     }
     let sent_end = tx.total_sent;
@@ -1524,6 +1661,8 @@ mod tests {
             probe: 0,
             live_stop: false,
             sent_counter: None,
+            rate_cell: None,
+            live: false,
             tui_cell: None,
         }
     }
