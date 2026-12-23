@@ -81,6 +81,9 @@ pub struct Config {
     pub ndjson: i32,
     pub report_compact: i32,
     pub csv_path: String,
+    /// C `conf.tui`: the interactive dashboard (basidium.c:793).  Not
+    /// printed by `print_effective_config` — C doesn't print it either.
+    pub tui: i32,
 }
 
 /// C startup defaults (basidium.c:346-352).
@@ -132,6 +135,7 @@ pub fn default_config() -> Config {
         rng_seed: 0,
         seed_set: false,
         ndjson: 0,
+        tui: 0,
         report_compact: 0,
         csv_path: String::new(),
     }

@@ -47,6 +47,7 @@ pub mod report;
 pub mod rng;
 pub mod selftest;
 pub mod tco;
+pub mod tui;
 
 #[cfg(test)]
 mod tests {
