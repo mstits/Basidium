@@ -19,7 +19,9 @@
 //! - pure-std ANSI instead of ncurses: the frame is composed into one
 //!   string per 100 ms tick and written with a single `write` (C repaints
 //!   per-window); no SIGWINCH — the window size is re-probed each frame;
-//! - single TX thread: the per-thread breakdown shows one `T0` row;
+//! - single TX thread: no per-thread breakdown row — the PPS line shows
+//!   achieved vs the live target instead (the `T0` row the C dashboard
+//!   used for per-thread rates re-rendered the total here);
 //! - additive beyond C: the PPS line carries a live wire-rate figure
 //!   (`fmt_wire_rate`, bytes x 8 from the shared inject counter);
 //! - the final report reflects the config as launched; live key edits
@@ -247,6 +249,22 @@ fn fmt_wire_rate(bps: u64) -> String {
     } else {
         format!("{bps} b/s")
     }
+}
+
+/// Thousands separators: `1234567` → `1,234,567`.  Screen rendering
+/// only — reports and captures stay byte-exact per the golden contract.
+fn fmt_thousands(mut n: u64) -> String {
+    if n < 1000 {
+        return format!("{n}");
+    }
+    let mut groups = Vec::new();
+    while n >= 1000 {
+        groups.push(format!("{:03}", n % 1000));
+        n /= 1000;
+    }
+    groups.push(format!("{n}"));
+    groups.reverse();
+    groups.join(",")
 }
 
 /// Visible caret notation for control characters — mirrors ncurses
@@ -621,7 +639,8 @@ impl Tui {
         } else if self.started {
             ("RUNNING", C_GOOD)
         } else {
-            ("STANDBY", C_WARN)
+            // Ready, not failing: dim rather than warn-color.
+            ("STANDBY", C_DIM)
         };
         let iface = if self.cfg.interface.is_empty() {
             "?"
@@ -653,17 +672,32 @@ impl Tui {
         } else {
             (0, 0, 0)
         };
+        // The hero number leads the panel: achieved vs the live target
+        // (the +/- keys edit the shared cell).  The old per-thread `T0`
+        // row re-rendered the same total under a thread label — the live
+        // layer is single-TX-thread, so the target line replaces it.
+        let target = cell.pps;
+        let target_txt = match u64::try_from(target) {
+            Ok(0) | Err(_) => "unlimited".to_string(),
+            Ok(t) => format!("{:>10}", fmt_thousands(t)),
+        };
         cv.put(
             HEADER_H + 2,
             3,
             &format!("{C_GOOD}{C_BOLD}"),
             &format!(
-                "PPS:    {:>12}   ({})",
-                self.cur_pps,
+                "PPS {:>12} / {}  ({})",
+                fmt_thousands(self.cur_pps),
+                target_txt,
                 fmt_wire_rate(self.cur_bps)
             ),
         );
-        cv.put(HEADER_H + 3, 3, C_DIM, &format!("Total:  {total:>12}"));
+        cv.put(
+            HEADER_H + 3,
+            3,
+            C_DIM,
+            &format!("Total:  {:>12}", fmt_thousands(total)),
+        );
         cv.put(
             HEADER_H + 4,
             3,
@@ -694,12 +728,11 @@ impl Tui {
                 HEADER_H + 5,
                 3,
                 C_DIM,
-                &format!("Bcast RX: {:>10}", crate::live::bcast_rx()),
+                &format!("Bcast RX: {:>12}", fmt_thousands(crate::live::bcast_rx())),
             );
         }
-        self.draw_sparkline(cv, HEADER_H + 7, 3, stats_w.saturating_sub(4));
-        // Per-thread breakdown: the Rust live layer is single-TX-thread.
-        cv.put(HEADER_H + 8, 3, C_DIM, &format!("T0: {} pps", self.cur_pps));
+        cv.put(HEADER_H + 7, 3, C_DIM, "pps");
+        self.draw_sparkline(cv, HEADER_H + 7, 8, stats_w.saturating_sub(9));
         // NIC stats (nic_stats.c — Linux sysfs; macOS shows n/a like C).
         match crate::nic_stats::read_linux(&self.cfg.interface, "/sys") {
             Some(_) => {
@@ -1971,6 +2004,17 @@ mod tests {
         cv.put(3, 1, C_RESET, &"x".repeat(100));
         let rendered = cv.buf.clone();
         assert!(rendered.matches('x').count() <= 19);
+    }
+
+    /// Thousands separators at the unit boundaries.
+    #[test]
+    fn thousands_separators() {
+        assert_eq!(fmt_thousands(0), "0");
+        assert_eq!(fmt_thousands(999), "999");
+        assert_eq!(fmt_thousands(1_000), "1,000");
+        assert_eq!(fmt_thousands(247_311), "247,311");
+        assert_eq!(fmt_thousands(1_234_567), "1,234,567");
+        assert_eq!(fmt_thousands(u64::MAX), "18,446,744,073,709,551,615");
     }
 
     /// The sparkline renders the ramp for filled samples and blanks the
