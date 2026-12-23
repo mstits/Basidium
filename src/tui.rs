@@ -915,17 +915,19 @@ impl Tui {
 
         // ---- keys bar ----
         let keys = if !self.started {
-            "[s/Enter]start  [o]ui  [+/-]rate  [p]rofiles  [?]help  [q]uit".to_string()
+            "[s/Enter]start  [o]ui  [v]lan  [+/-]rate  [p]rofiles  [?]help  [q]uit".to_string()
         } else if self.paused {
             if self.cfg.nccl != 0 {
-                "[sp]resume  [+/-]rate  [o]ui  [p]rofiles  [n]ccl  [b]aseline  [l]oad-pcap  [?]help  [q]uit".to_string()
+                "[sp]resume  [+/-]rate  [o]ui  [v]lan  [p]rofiles  [n]ccl  [b]aseline  [l]oad-pcap  [?]help  [q]uit".to_string()
             } else {
-                "[sp]resume  [+/-]rate  [o]ui  [p]rofiles  [l]oad-pcap  [?]help  [q]uit".to_string()
+                "[sp]resume  [+/-]rate  [o]ui  [v]lan  [p]rofiles  [l]oad-pcap  [?]help  [q]uit"
+                    .to_string()
             }
         } else if self.cfg.nccl != 0 {
-            "[sp]pause  [+/-]rate  [o]ui  [p]rofiles  [n]ccl  [b]aseline  [l]oad-pcap  [?]help  [q]uit".to_string()
+            "[sp]pause  [+/-]rate  [o]ui  [v]lan  [p]rofiles  [n]ccl  [b]aseline  [l]oad-pcap  [?]help  [q]uit".to_string()
         } else {
-            "[sp]pause  [+/-]rate  [o]ui  [p]rofiles  [l]oad-pcap  [?]help  [q]uit".to_string()
+            "[sp]pause  [+/-]rate  [o]ui  [v]lan  [p]rofiles  [l]oad-pcap  [?]help  [q]uit"
+                .to_string()
         };
         cv.bar(rows - KEYS_H + 1, &keys);
 
