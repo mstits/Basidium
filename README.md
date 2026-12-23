@@ -62,9 +62,12 @@ documented libpcap FFI.
   with the "exit 2 = regression" contract).
 - The TUI is now pure-std ANSI — no ncurses dependency — with the same
   keys, panels, disclaimer/intro/help overlays, and profiles menu.
-- Tests: 109 `cargo test` cases plus the golden harness
-  (`make golden`); `cargo clippy --all-targets -- -D warnings` (pedantic)
-  and `cargo fmt --check` are release gates.
+- Tests: 122 `cargo test` cases — 109 unit/integration plus a 13-case
+  CLI integration suite ported line-by-line from the retired C shell
+  suite (exit-code matrices, print-config arithmetic, signal graceful
+  stop, report-form parsing, frame invariants) — plus the golden
+  harness (`make golden`); `cargo clippy --all-targets -- -D warnings`
+  (pedantic) and `cargo fmt --check` are release gates.
 
 ### What's new in v2.6.1
 
@@ -158,9 +161,11 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full list with code locations.
   now error out instead of corrupting state), `sigaction` + SIGPIPE
   ignored, OS-entropy RNG seeding, and a `clock_gettime`-based
   per-packet rate limiter.
-- **`cargo test`** — 109 tests covering every flag, error path, packet
-  builder (via `--pcap-out`), RNG determinism, profile loader, diff
-  regression detection, NCCL subprocess handling, exit contracts, and
+- **`cargo test`** — 122 tests (unit/integration plus a 13-case CLI
+  suite ported 1:1 from the retired C shell suite) covering every
+  flag, error path, packet builder (via `--pcap-out`), RNG
+  determinism, profile loader, diff regression detection, NCCL
+  subprocess handling, signal handling, and exit contracts, plus
   44 golden differential fixtures against the frozen v2.6.1 C oracle
   captures; `make check` validates every shipped scenario; the man
   page lints clean with `mandoc -Tlint`.
@@ -393,10 +398,11 @@ sudo make install PREFIX=/opt/local
 # 14-check self-test suite (packet builders + TCO/NCCL parsers)
 make selftest
 
-# Unit + integration tests (109 tests: every flag, error path,
+# Unit + integration tests (122 tests: every flag accept/reject path,
 # packet-builder content via pcap-out, RNG determinism, profile loader,
 # diff regression detection, NCCL subprocess + degradation stubs, pcap
-# round-trips, exit contracts).  Does not need sudo or a NIC.
+# round-trips, exit contracts, signal graceful stop).  Does not need
+# sudo or a NIC.
 make test
 
 # Golden-fixture contract check against the frozen v2.6.1 C captures

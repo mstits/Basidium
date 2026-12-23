@@ -1,7 +1,8 @@
-# Basidium CI — both toolchains until the Rust cutover (ROADMAP.md).
-# Rust lanes grow with the migration phases; fuzz-smoke activates in Phase 1
-# (cargo-fuzz targets land with the parsers), perf-smoke in Phase 3 (the
-# TX fast-path benchmark lands with the engine).
+# Basidium CI — Rust-only since the 3.0.0 cutover.
+# The C oracle's lanes (make + tests/run-all.sh + --verify against ./basidium)
+# retired with the C code; `make golden` now verifies the Rust binary against
+# the frozen C captures.  Open follow-ups tracked in ROADMAP.md: cargo-fuzz
+# smoke targets for the parsers, perf smoke for the TX fast path.
 name: ci
 
 on:
@@ -28,19 +29,29 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
 
   rust-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --all-targets
-
-  c-suite:
-    # The C oracle's own gates keep running until Phase 5 cutover.
+    # The integration suite (tests/cli_suite.rs) and the golden harness both
+    # build the binary, which links libpcap for the live-TX FFI.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libpcap-dev
-      - run: make
-      - run: make check
-      - run: bash tests/run-all.sh
-      - run: python3 tests/golden/generate.py --verify
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --all-targets
+
+  golden:
+    # The 44-case frozen C-oracle contract, verified by the Rust binary.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libpcap-dev python3
+      - uses: dtolnay/rust-toolchain@stable
+      - run: make golden
+
+  cargo-audit:
+    # ROADMAP secure bar: advisories on every dependency change.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cargo-audit --locked || true
+      - run: cargo audit
