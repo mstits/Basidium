@@ -58,6 +58,10 @@ pub struct Record {
     pub data: Vec<u8>,
 }
 
+/// libpcap's `MAXIMUM_SNAPLEN` for Ethernet (262144): the bound
+/// `pcap_check_header` clamps oversized or zero snaplens to.
+pub const MAXIMUM_SNAPLEN: u32 = 262_144;
+
 /// Streaming classic-pcap reader.
 pub struct Reader<R: Read> {
     inner: R,
@@ -124,8 +128,16 @@ impl<R: Read> Reader<R> {
         };
         let vmaj = u16_at(0);
         let vmin = u16_at(2);
-        let snaplen = u32_at(12);
+        let mut snaplen = u32_at(12);
         let network = u32_at(16);
+        // libpcap `pcap_check_header` semantics: the C tool delegated replay
+        // parsing to pcap_next_ex, whose header clamp bounds every later
+        // record allocation.  Keep the same bound here — an unbounded
+        // attacker-supplied snaplen would let a 24-byte file demand a
+        // multi-gigabyte record allocation from a root process.
+        if snaplen == 0 || snaplen > MAXIMUM_SNAPLEN {
+            snaplen = MAXIMUM_SNAPLEN;
+        }
         if vmaj != 2 || vmin != 4 {
             return err(format!("unsupported pcap version {vmaj}.{vmin} (need 2.4)"));
         }
@@ -392,5 +404,39 @@ mod tests {
         let mut reader = Reader::new(Cursor::new(&buf)).expect("reader");
         let e = reader.next_record().expect_err("orig");
         assert!(e.to_string().contains("caplen"));
+    }
+}
+
+#[cfg(test)]
+mod fuzz_contract_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    /// Regression for the snaplen-clamp fix: a hostile 24-byte header
+    /// declaring a 4 GiB snaplen must clamp to libpcap's bound, and a
+    /// record claiming a 4 GiB caplen must be rejected — never allocated.
+    #[test]
+    fn hostile_snaplen_is_clamped_not_honored() {
+        let mut hdr = Vec::new();
+        hdr.extend_from_slice(&[0xd4, 0xc3, 0xb2, 0xa1]); // LE µs magic (file order)
+        hdr.extend_from_slice(&2_u16.to_le_bytes()); // vmaj
+        hdr.extend_from_slice(&4_u16.to_le_bytes()); // vmin
+        hdr.extend_from_slice(&0_i32.to_le_bytes()); // thiszone
+        hdr.extend_from_slice(&0_u32.to_le_bytes()); // sigfigs
+        hdr.extend_from_slice(&u32::MAX.to_le_bytes()); // snaplen: hostile
+        hdr.extend_from_slice(&1_u32.to_le_bytes()); // DLT_EN10MB
+        // A record claiming caplen = 4 GiB (passes caplen<=snaplen BEFORE
+        // the clamp; must fail AFTER it — and must not allocate).
+        let mut rec = u32::MAX.to_le_bytes().to_vec(); // ts_sec
+        rec.extend_from_slice(&0_u32.to_le_bytes()); // ts_frac
+        rec.extend_from_slice(&u32::MAX.to_le_bytes()); // caplen
+        rec.extend_from_slice(&u32::MAX.to_le_bytes()); // orig_len
+        let mut buf = hdr;
+        buf.extend_from_slice(&rec);
+        let mut rdr = Reader::new(Cursor::new(buf)).expect("header should parse");
+        let res = rdr.next_record();
+        let msg = res.unwrap_err().0;
+        assert!(msg.contains("invalid packet caplen"), "{msg}");
+        assert!(msg.contains("262144"), "clamped snaplen must appear: {msg}");
     }
 }

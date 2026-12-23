@@ -78,6 +78,17 @@ fixture inputs before its C source is deleted:
 `cargo-fuzz` on every parser. The differential harness runs the C binary and
 the Rust build side by side on identical inputs.
 
+Fuzz status after the cutover: `tests/fuzz_smoke.rs` provides the offline
+half — 80k+ deterministic mutations of the golden-fixture corpus through
+every privileged-context parser (pcapfile, json, diff, nccl, profiles,
+tco), asserting clean `Result`/`Option` outcomes with coverage probes that
+fail if the corpus stops reaching the deep layers.  It found and fixed a
+real gap before libFuzzer ran: the replay reader honored an unbounded
+attacker-supplied `snaplen` (the C tool delegated this to libpcap's
+`pcap_check_header`, which clamps to `MAXIMUM_SNAPLEN`) — fixed with the
+same clamp.  The remaining half is nightly `cargo-fuzz` targets once the
+network allows the install; the smoke suite runs in CI today.
+
 Status 2026-12-23: `diff.c` ported (`src/json.rs` + `src/diff.rs`, zero
 unsafe). Gates green: 17/17 unit tests, clippy pedantic `-D warnings`, fmt;
 golden C contract still 40/40; golden Rust subset 14/14 (`--contract rust`);
