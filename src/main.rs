@@ -38,6 +38,7 @@ use basidium::config::{self, Config};
 use basidium::diff;
 use basidium::engine;
 use basidium::json;
+use basidium::live;
 use basidium::modes;
 use basidium::profiles;
 use basidium::report;
@@ -955,20 +956,6 @@ no ncurses). The C tool remains the oracle."
         );
         return 1;
     }
-    if !cfg.pcap_replay_file.is_empty() {
-        eprintln!(
-            "basidium (rust): --pcap-replay is not migrated yet (Phase 3b). \
-The C tool remains the oracle."
-        );
-        return 1;
-    }
-    if cfg.learning != 0 || cfg.adaptive != 0 || cfg.detect_failopen != 0 {
-        eprintln!(
-            "basidium (rust): -L/-A/--detect need the sniffer (Phase 3b) — \
-not migrated yet. The C tool remains the oracle."
-        );
-        return 1;
-    }
 
     let mut cfg = cfg.clone();
 
@@ -990,7 +977,7 @@ not migrated yet. The C tool remains the oracle."
         }
     }
 
-    // Missing interface (basidium.c:697).
+    // Missing interface (basidium.c:697) — live and replay runs included.
     if cfg.interface.is_empty() && cfg.dry_run == 0 {
         return usage_code();
     }
@@ -1020,17 +1007,71 @@ not migrated yet. The C tool remains the oracle."
         }
     }
 
-    // Live injection needs the TX backend (Phase 3b); offline modes run now.
-    if cfg.dry_run == 0 && cfg.pcap_out_file.is_empty() {
-        eprintln!(
-            "basidium (rust): live injection needs the TX backend (Phase 3b) \
-— not migrated yet. Use --dry-run or --pcap-out; the C tool remains the \
-oracle."
-        );
-        return 1;
+    let is_replay = !cfg.pcap_replay_file.is_empty();
+    let is_live = cfg.dry_run == 0 && cfg.pcap_out_file.is_empty() && !is_replay;
+
+    // The run seed and probe (probe_signature_for(seed)) — needed before
+    // the sniffer starts (the sniffer matches ip_id against the probe).
+    let seed = if cfg.seed_set {
+        cfg.rng_seed
+    } else {
+        engine::entropy_seed()
+    };
+    let probe = builders::probe_signature_for(seed);
+
+    // Signals + sniffer (basidium.c:703-728): live and replay runs only.
+    // The sniffer serves learning, the adaptive throttle, and fail-open
+    // detection; C prints the one-line notice and sleeps a full second
+    // before the workers start so the sniffer is listening first.
+    if is_live || is_replay {
+        live::install_signal_handlers();
+        if cfg.learning != 0 || cfg.adaptive != 0 || cfg.detect_failopen != 0 {
+            let flags = live::SniffFlags {
+                learning: cfg.learning != 0,
+                adaptive: cfg.adaptive != 0,
+                detect: cfg.detect_failopen != 0,
+            };
+            if let Err(e) = live::spawn_sniffer(
+                cfg.interface.clone(),
+                flags,
+                probe,
+                cfg.stop_on_failopen != 0,
+            ) {
+                errx(1, &format!("failed to start sniffer thread: {e}"));
+            }
+            if cfg.ndjson == 0 {
+                println!(
+                    "Sniffer running (learning={} adaptive={} detect={})",
+                    cfg.learning, cfg.adaptive, cfg.detect_failopen
+                );
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     }
 
-    let mut clock = engine::RealClock;
+    // --pcap-replay (basidium.c:770-780): replay a capture onto the wire.
+    // C's sweep/TCO threads would run alongside; the Rust port refuses the
+    // combination instead of racing the replay's own pacing.
+    if is_replay {
+        if cfg.sweep_enabled != 0 || !cfg.scenario_file.is_empty() {
+            eprintln!(
+                "Error: --pcap-replay with --sweep/--scenario is not supported \
+(sweep pacing would fight the replay)"
+            );
+            return 1;
+        }
+        return match live::run_replay(&cfg) {
+            Ok(out) => finish_run(&cfg, &out, false),
+            Err(e) => errx(1, &e),
+        };
+    }
+
+    let mut clock: Box<dyn engine::Clock> = if is_live {
+        Box::new(engine::WallClock::new())
+    } else {
+        Box::new(engine::RealClock)
+    };
     let mut nccl_runner = if cfg.nccl != 0 {
         Some(engine::SubprocessNccl::new(
             &cfg.nccl_binary,
@@ -1041,11 +1082,29 @@ oracle."
     };
     let mut nic = engine::SysfsNic;
 
-    // --pcap-out: real built frames land in the file (C's pcap_dump path);
-    // every other offline mode just counts frames (invisible either way).
-    let mut sink = if cfg.dry_run == 0 && !cfg.pcap_out_file.is_empty() {
+    // Sink selection (flood.c:735-742 + basidium.c:684-696): live runs
+    // transmit through libpcap; --pcap-out dumps to a file INSTEAD of
+    // injecting (C's `if (global_pd) ... else if (pcap_inject...)`); every
+    // other offline mode just counts frames.
+    let (sink_box, counter_arc): (
+        Option<Box<dyn engine::FrameSink>>,
+        Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    ) = if is_live {
+        match live::LiveSink::open(&cfg) {
+            Ok(ls) => {
+                let c = ls.counter();
+                (Some(Box::new(ls)), Some(c))
+            }
+            // C's worker warns and returns — the run continues, total stays
+            // 0 (flood.c:737-742).
+            Err(msg) => {
+                eprintln!("Worker 0 open failed: {msg}");
+                (None, None)
+            }
+        }
+    } else if cfg.dry_run == 0 && !cfg.pcap_out_file.is_empty() {
         match std::fs::File::create(&cfg.pcap_out_file) {
-            Ok(f) => Some(engine::PcapSink::new(f)),
+            Ok(f) => (Some(Box::new(engine::PcapSink::new(f))), None),
             Err(e) => {
                 eprintln!("Cannot open pcap output: {}", cfg.pcap_out_file);
                 eprintln!("basidium: {e}");
@@ -1053,28 +1112,53 @@ oracle."
             }
         }
     } else {
-        None
+        (None, None)
     };
-    let seed = if cfg.seed_set {
-        cfg.rng_seed
-    } else {
-        engine::entropy_seed()
-    };
+
+    // The successful-send counter: the sink's own when it opened, a pinned
+    // zero when the interface open failed (C's dead worker never counts).
+    let counter = counter_arc.or_else(|| {
+        if is_live {
+            Some(std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)))
+        } else {
+            None
+        }
+    });
+
     let mut deps = engine::EngineDeps {
-        clock: &mut clock,
+        clock: clock.as_mut(),
         nccl: nccl_runner
             .as_mut()
             .map(|n| n as &mut dyn engine::NcclRunner),
         nic: Some(&mut nic as &mut dyn engine::NicSampler),
         start_time: engine::unix_now(),
-        sink: sink.as_mut().map(|s| s as &mut dyn engine::FrameSink),
+        sink: sink_box,
         rng: None,
         seed,
-        probe: builders::probe_signature_for(seed),
+        probe,
+        live_stop: is_live,
+        sent_counter: counter,
     };
 
-    let out = engine::run_offline(&cfg, &mut deps);
+    let mut out = engine::run_offline(&cfg, &mut deps);
 
+    // Stop the sniffer and fold its events into the run's (C joins the
+    // sniffer thread after the main loop, basidium.c:868-871).
+    if is_live {
+        live::STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        engine::drain_global_events(&mut out.events);
+    }
+
+    // Exit 2 when fail-open was detected (basidium.c:898-900) — checked
+    // before the degradation exit so both contract codes survive.
+    let failopen_exit = is_live && cfg.detect_failopen != 0 && live::fail_open_detected();
+    finish_run(&cfg, &out, failopen_exit)
+}
+
+/// The shared run tail (basidium.c:858-894): stdout, `-l` events, session
+/// report (with auto-name), CSV — then the fail-open-aware exit code.
+fn finish_run(cfg: &Config, out: &engine::EngineOutput, failopen_exit: bool) -> i32 {
     let stdout = std::io::stdout();
     let mut lock = stdout.lock();
     let _ = lock.write_all(&out.stdout);
@@ -1127,6 +1211,9 @@ oracle."
         }
     }
 
+    if failopen_exit {
+        return 2;
+    }
     out.exit_code
 }
 

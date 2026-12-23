@@ -67,6 +67,46 @@ pub fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Live-run clock: `now` is wall time; `tick` sleeps only the remainder of
+/// the current 1-second window.  The live sink does the per-frame pacing,
+/// and C's main loop does `sleep(1)` then sample (basidium.c:839) — this
+/// keeps the same cadence no matter how long a tick's sends take.
+#[derive(Debug)]
+pub struct WallClock {
+    epoch: std::time::Instant,
+}
+
+impl WallClock {
+    /// Anchor the 1-second windows at construction.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            epoch: std::time::Instant::now(),
+        }
+    }
+}
+
+impl Default for WallClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clock for WallClock {
+    fn tick(&mut self) {
+        let elapsed = self.epoch.elapsed();
+        let target = std::time::Duration::from_secs(elapsed.as_secs() + 1);
+        let rest = target.saturating_sub(elapsed);
+        if !rest.is_zero() {
+            std::thread::sleep(rest);
+        }
+    }
+
+    fn now(&self) -> u64 {
+        unix_now()
+    }
+}
+
 /// Background NCCL runner — C `nccl_launch()` and the status poll split
 /// into two calls so the orchestrator can hold the measurement window
 /// between them.  `poll` returns the completed run exactly once.
@@ -348,7 +388,8 @@ pub struct EngineOutput {
 }
 
 impl EngineOutput {
-    fn print(&mut self, s: &str) {
+    /// Append exact output bytes (also used by the live replay path).
+    pub fn print(&mut self, s: &str) {
         self.stdout.extend_from_slice(s.as_bytes());
     }
 }
@@ -426,39 +467,80 @@ pub struct EngineDeps<'a> {
     pub start_time: u64,
     /// Frame sink for `--pcap-out` runs.  `None` counts frames without
     /// building them — byte-identical for every pinned output, because C
-    /// builds its dry-run frames into /dev/null.
-    pub sink: Option<&'a mut dyn FrameSink>,
+    /// builds its dry-run frames into /dev/null.  Owned (boxed) so callers
+    /// can hand over a live or file sink without borrow gymnastics.
+    pub sink: Option<Box<dyn FrameSink + 'a>>,
     /// Worker RNG stream for frame construction (created on first use).
     pub rng: Option<crate::rng::RngState>,
     /// `--seed` (or OS entropy) driving `rng`.
     pub seed: u64,
     /// Probe signature so builders' `packet_size` detection matches C.
     pub probe: u16,
+    /// Live runs: the main loop consults the shared `is_running` latch
+    /// (C flood.c:214) — SIGINT/SIGTERM and `--stop-on-failopen` set it,
+    /// and a `true` read stops the loop exactly like C's `is_running == 0`.
+    /// `false` for offline/test runs (nothing can set it).
+    pub live_stop: bool,
+    /// Live runs: frames ACTUALLY sent (C's `total_sent` is the workers'
+    /// successful-inject sum, not the pacer's ideal).  The main loop
+    /// reconciles `tx.total_sent` from this after each emit batch, so a
+    /// dead interface keeps the total at 0 and a `-c` budget never fills —
+    /// exactly like C's warn-and-return worker.  `None` offline.
+    pub sent_counter: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+}
+
+/// Cross-thread event queue for the live layer (C's `log_event` appends from
+/// any thread; the engine drains the queue into its own event list at run
+/// end so `-l` files see sniffer/worker events too).
+static GLOBAL_EVENTS: std::sync::Mutex<Vec<LogEvent>> = std::sync::Mutex::new(Vec::new());
+
+/// Append an event from outside the engine (live sink, sniffer).  The
+/// timestamp is taken here, not by the caller.
+pub fn log_event_global(kind: &str, msg: &str) {
+    if let Ok(mut q) = GLOBAL_EVENTS.lock() {
+        q.push(LogEvent {
+            ts: unix_now(),
+            kind: kind.to_string(),
+            msg: msg.to_string(),
+        });
+    }
+}
+
+/// Drain the global queue (order-preserving) into the caller's list.
+pub fn drain_global_events(out: &mut Vec<LogEvent>) {
+    if let Ok(mut q) = GLOBAL_EVENTS.lock() {
+        out.append(&mut q);
+    }
 }
 
 impl EngineDeps<'_> {
     /// Build and sink `delta` frames (the `--pcap-out` path; C builds each
     /// frame right before sending it).  Called once per tick, after the
-    /// pacer's delta is known.
-    fn emit_frames_tick(&mut self, cfg: &Config, delta: u64) {
-        if self.sink.is_none() || delta == 0 {
-            return;
-        }
-        let mut rng = self
-            .rng
-            .take()
-            .unwrap_or_else(|| crate::rng::init_seed(self.seed, 0));
-        let frames = crate::builders::emit_frames_with(
-            cfg,
-            &mut rng,
-            self.probe,
-            usize::try_from(delta).unwrap_or(0),
-        );
-        self.rng = Some(rng);
-        if let Some(sink) = self.sink.as_deref_mut() {
-            for f in frames {
-                sink.emit(&f);
+    /// pacer's delta is known.  `tx` is reconciled from the live send
+    /// counter when one is attached.
+    fn emit_frames_tick(&mut self, cfg: &Config, delta: u64, tx: &mut TxPacer) {
+        if self.sink.is_some() && delta > 0 {
+            let mut rng = self
+                .rng
+                .take()
+                .unwrap_or_else(|| crate::rng::init_seed(self.seed, 0));
+            let frames = crate::builders::emit_frames_with(
+                cfg,
+                &mut rng,
+                self.probe,
+                usize::try_from(delta).unwrap_or(0),
+            );
+            self.rng = Some(rng);
+            if let Some(sink) = self.sink.as_mut() {
+                for f in frames {
+                    sink.emit(&f);
+                }
             }
+        }
+        // C's total_sent is the workers' successful-inject sum.  Reconcile
+        // so budgets/status/report reflect reality, not the ideal pacer.
+        if let Some(counter) = self.sent_counter.as_ref() {
+            tx.total_sent = counter.load(std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
@@ -625,23 +707,32 @@ fn run_plain(
     state: &mut RunState,
     out: &mut EngineOutput,
 ) {
+    let mut last_total = 0_u64;
     loop {
         // C's loop-top guards (basidium.c:807-818): count, duration.
         if !main_loop_continues(cfg, deps, tx) {
             break;
         }
         let delta = tx.tick(cfg.pps);
-        if delta > state.peak_pps {
-            state.peak_pps = delta;
+        deps.emit_frames_tick(cfg, delta, tx);
+        // Live runs report the real per-tick sends (0 when the interface
+        // is dead), not the pacer's ideal.
+        let shown = tx.total_sent - last_total;
+        last_total = tx.total_sent;
+        if shown > state.peak_pps {
+            state.peak_pps = shown;
         }
-        deps.emit_frames_tick(cfg, delta);
         deps.clock.tick();
-        emit_status(cfg, deps, state, tx, out, delta);
+        emit_status(cfg, deps, state, tx, out, shown);
     }
 }
 
 /// C's main-loop break conditions: count budget and session duration.
 fn main_loop_continues(cfg: &Config, deps: &EngineDeps, tx: &TxPacer) -> bool {
+    // C flood.c:790: the worker and main loops both run `while (is_running)`.
+    if deps.live_stop && crate::live::stop_requested() {
+        return false;
+    }
     if cfg.count > 0 && !tx.budget_open() {
         return false;
     }
@@ -665,18 +756,39 @@ fn emit_status(
     out: &mut EngineOutput,
     delta: u64,
 ) {
+    // C prints `(int)fail_open_detected`; offline runs have no sniffer, so
+    // the field is pinned at 0 exactly as the fixtures capture it.
+    let failopen = u32::from(deps.live_stop && crate::live::fail_open_detected());
+    out.print(&status_line(
+        cfg,
+        tx.total_sent,
+        delta,
+        state.current_mode,
+        deps.clock.now(),
+        failopen,
+    ));
+}
+
+/// The status-line body, shared by the offline main loop and the live
+/// replay loop (basidium.c:844-854).
+#[must_use]
+pub fn status_line(
+    cfg: &Config,
+    total: u64,
+    delta: u64,
+    mode: &str,
+    now: u64,
+    failopen: u32,
+) -> String {
     if cfg.ndjson != 0 {
-        out.print(&format!(
-            "{{\"ts\": {}, \"total\": {}, \"pps\": {}, \"mode\": \"{}\", \"failopen\": 0}}\n",
-            deps.clock.now(),
-            tx.total_sent,
-            delta,
-            state.current_mode
-        ));
+        format!(
+            "{{\"ts\": {now}, \"total\": {total}, \"pps\": {delta}, \
+             \"mode\": \"{mode}\", \"failopen\": {failopen}}}\n"
+        )
     } else if cfg.verbose != 0 {
-        out.print(&format!("\r[Total: {} | PPS: {}]   ", tx.total_sent, delta));
+        format!("\r[Total: {total} | PPS: {delta}]   ")
     } else {
-        out.print(&format!("\r[Total: {}]   ", tx.total_sent));
+        format!("\r[Total: {total}]   ")
     }
 }
 
@@ -762,15 +874,18 @@ fn run_step_inner(
     // tco.c:157-162).  Sends and status lines interleave per tick; the
     // status lines stop once C's main loop would have broken out.
     let sent_start = tx.total_sent;
+    let mut last_total = sent_start;
     for _ in 0..hold_s.max(0) {
         let delta = tx.tick(pps);
-        if delta > state.peak_pps {
-            state.peak_pps = delta;
+        deps.emit_frames_tick(cfg, delta, tx);
+        let shown = tx.total_sent - last_total;
+        last_total = tx.total_sent;
+        if shown > state.peak_pps {
+            state.peak_pps = shown;
         }
-        deps.emit_frames_tick(cfg, delta);
         deps.clock.tick();
         if main_loop_continues(cfg, deps, tx) {
-            emit_status(cfg, deps, state, tx, out, delta);
+            emit_status(cfg, deps, state, tx, out, shown);
         }
     }
     let sent_end = tx.total_sent;
@@ -1278,6 +1393,8 @@ mod tests {
             rng: None,
             seed: 0,
             probe: 0,
+            live_stop: false,
+            sent_counter: None,
         }
     }
 
