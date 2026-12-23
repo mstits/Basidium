@@ -2,6 +2,46 @@
 
 All notable changes to Basidium are documented here.
 
+## [3.0.0] — 2026-12-23
+
+The Rust release. The entire codebase is now Rust (`cargo build`,
+edition 2021); every C source, header, the gcc Makefile, and the shell
+test suite are deleted. Behavioral parity with v2.6.1 was proven by the
+44-case golden differential harness (reports, PCAP wire bytes, stdout,
+exit codes) against the frozen C-oracle captures — `make golden` now
+verifies the Rust binary against those captures under `--contract rust`.
+
+### Changed
+- **Language: C → Rust, in full.** Module map: `main.rs` (CLI/signals),
+  `builders.rs` (wire formats, RNG), `live.rs` (TX worker, pacing,
+  sniffer, replay), `pcap_ffi.rs` (the only unsafe: libpcap bindings),
+  `pcapfile.rs` (pure-Rust pcap reader/writer), `engine.rs` (loops,
+  sweep/scenario, reports, shared cell), `tco.rs`, `tui.rs`,
+  `nccl.rs`, `profiles.rs`, `nic_stats.rs`, `report.rs`, `diff.rs`.
+- **`unsafe` reduced to one documented carve-out** (`src/pcap_ffi.rs`,
+  plus the terminal-control FFI inside `src/tui.rs`); the crate denies
+  `unsafe_code` everywhere else.
+- **TUI without ncurses.** `--tui` is now pure-std ANSI (same keys,
+  panels, overlays); the migrated repo builds offline.
+- **Exit contract amendment (AUDIT H4).** Usage/validation errors exit 1
+  (the C build exited 2, colliding with the "exit 2 = regression"
+  contract). Regression, fail-open, degradation, and diff-breach stay
+  exit 2. Applies to the Rust build; fixtures carry the amendment under
+  `--contract rust`.
+- **Version stamp 3.0.0** (`--version`, TUI header, man page). Cargo
+  package version aligned (no more `-alpha.0`).
+
+### Added
+- `tests/golden/` — 44-case golden harness (C-oracle captures, MANIFEST
+  pinned, volatile keys masked; NCCL-stub report fixtures).
+- `src/pcapfile.rs` round-trip + truncation/bad-magic/pcapng unit tests.
+- Learning-aware source-MAC redraw in the builders (C flood.c:381-383).
+- Pure-std ANSI TUI with disclaimer/intro/help/profiles overlays.
+
+### Removed
+- All C sources and headers, `tests/run-all.sh`, `tests/rng_probe.c`,
+  the gcc/ncurses/sanitizer build rules, the libncurses dependency.
+
 ## [2.6.1] — 2026-06-10
 
 Follow-up bug-hunt patch after the 2.6 review. Correctness and

@@ -1,7 +1,9 @@
 # tests/golden — the migration contract (Phase 0)
 
-The C binary (`./basidium`, v2.6.1) is the **oracle**.  `MANIFEST.json` pins
-what the Rust implementation must reproduce before the C code can retire:
+The fixtures were captured from the C binary (`./basidium`, v2.6.1), which
+was the migration **oracle**.  As of the Phase 5 cutover the C code is gone;
+`MANIFEST.json` pins what the Rust build must keep reproducing — the frozen
+captures are now the only remaining record of the C behavior:
 
 - **Wire format** (`frames_sha256`): byte-exact concatenated frame bytes from
   a seeded `--pcap-out` run, per mode and per flag combination.  pcap/record
@@ -23,20 +25,19 @@ Live injection must never appear here (ROADMAP.md network-safety rule).
 
 ## Commands
 
-    make golden                                          # verify ./basidium
-    python3 tests/golden/generate.py --generate          # regenerate all
-    python3 tests/golden/generate.py --verify --bin ./target/release/basidium
+    make golden                                          # verify target/debug/basidium (contract=rust)
+    python3 tests/golden/generate.py --verify --bin target/release/basidium --contract rust
+    python3 tests/golden/generate.py --only <id[,id...]> --verify --bin target/debug/basidium --contract rust
 
-Regenerate only when the C contract changes on purpose — a regeneration is a
-contract amendment and belongs in the same commit as the change that forced
-it.  `--generate` runs every artifact case twice and aborts if the normalized
-digests disagree, so a flaky fixture can't slip in silently.
+`--generate` required the C oracle and is retired with it: a fixture change
+now means hand-editing `MANIFEST.json`, which is a contract amendment and
+belongs in the same commit as the change that forced it, with justification.
+`--contract rust` applies the documented `RUST_AMENDMENTS` (AUDIT H4:
+usage errors exit 1) on every verify run.
 
-## Verifying the Rust build (in-progress surface)
+## Verifying the Rust build
 
-The Rust binary implements the migration surface phase by phase; unimplemented
-flags refuse with exit 1 (AUDIT H4 amendment).  Two harness options support
-this:
+Since cutover this is the default path (`make golden` runs it):
 
     python3 tests/golden/generate.py --verify \
         --bin target/debug/basidium --contract rust \
@@ -44,10 +45,9 @@ this:
 
 - `--contract rust` applies `RUST_AMENDMENTS` (generate.py): the conscious,
   finding-linked deltas from the C oracle — currently H4 (usage errors exit
-  1 instead of 2).  Verifying the C oracle without this flag stays bit-frozen.
-- `--only id[,id...]` runs a subset: exactly the cases the Rust build
-  implements so far.  The implemented surface grows each phase; cases for
-  not-yet-ported features are simply not selected yet.
+  1 instead of 2).
+- `--only id[,id...]` runs a subset, useful for fast iteration on one
+  case family.
 
 Byte-level parity for already-ported modules is additionally pinned inside
 `cargo test` via C-oracle captures: `report-c/` holds raw C report/CSV

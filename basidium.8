@@ -1,4 +1,4 @@
-.TH BASIDIUM 8 "2026-06-10" "Basidium v2.6.1" "System Administration"
+.TH BASIDIUM 8 "2026-06-10" "Basidium v3.0.0" "System Administration"
 .SH NAME
 basidium \- multi-threaded Layer-2 stress and hardware evaluation tool
 .SH SYNOPSIS
@@ -413,8 +413,9 @@ Requires root privileges for raw packet injection via libpcap.
 On Linux, NIC statistics are read from
 .IR /sys/class/net/<iface>/statistics/ .
 .PP
-The TUI requires libncurses and must be compiled with
-.BR "make TUI=1" .
+The TUI
+.B ( \-\-tui )
+is built in and needs no extra libraries.
 .PP
 PFC PAUSE frames use reserved MAC
 .B 01:80:C2:00:00:01

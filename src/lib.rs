@@ -21,13 +21,13 @@
 //! - `engine`   ← flood.c workers/sweep/sniffer (Phase 3, perf-gated)
 //! - `tui`      ← tui.c         (Phase 4, ratatui)
 
-/// The TOOL version printed by `--version` (C `BASIDIUM_VERSION`).  It
-/// tracks the C build until cutover (Phase 5) so the golden
-/// `stdout-version-json` digest stays valid across both binaries; the Cargo
-/// package version (`3.0.0-alpha.0`) is internal.
+/// The TOOL version printed by `--version` (C `BASIDIUM_VERSION`).  Bumped
+/// to 3.0.0 at the Phase 5 cutover — the first all-Rust release.  The
+/// golden fixtures keep the frozen v2.6.1 C-oracle captures for behavior;
+/// `tool_version` in `MANIFEST.json` is informational and not verified.
 #[must_use]
 pub fn version() -> &'static str {
-    "2.6.1"
+    "3.0.0"
 }
 
 pub mod builders;
