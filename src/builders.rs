@@ -9,10 +9,9 @@
 //! alignment games, no casts that could silently truncate.
 //!
 //! Documented divergences from C (amendments, not drift):
-//! - The learning-aware source-MAC redraw (`is_learned_mac` loop) is a
-//!   Phase 3 item: it needs the sniffer's learned set.  C with
-//!   `learning=0` performs exactly one draw, which this port replicates;
-//!   `emit_frames` refuses `learning=1` until then.
+//! - The learning-aware source-MAC redraw (`is_learned_mac` loop,
+//!   flood.c:381-383) reads the sniffer's learned set from `crate::learned`;
+//!   with an empty set it performs exactly one draw.
 //! - ND neighbor solicitations keep the C zero `ICMPv6` checksum by design
 //!   (flood.c:569-571 — audited finding, unchanged in port).
 //! - Inject/pcap/threads/rate-limiting are engine concerns (Phase 3);
@@ -245,7 +244,13 @@ impl Ipv4<'_> {
 /// Only via the range-checked conversions above, which the CLI's
 /// validation makes impossible.
 pub fn build_mac(buf: &mut [u8], cfg: &Config, rng: &mut RngState, probe: u16) -> usize {
-    let src = randomize_mac(cfg, rng);
+    // flood.c:381-383: learning-aware redraw — the MAC builder is the only
+    // one that avoids spoofing a source the sniffer observed; the fast
+    // path is excluded via fast_mac_eligible.
+    let mut src = randomize_mac(cfg, rng);
+    while cfg.learning != 0 && crate::learned::is_learned(&src) {
+        src = randomize_mac(cfg, rng);
+    }
     let dst = randomize_mac(cfg, rng);
     buf[..6].copy_from_slice(&dst);
     buf[6..12].copy_from_slice(&src);
@@ -581,15 +586,13 @@ pub fn emit_frames(
 ///
 /// # Panics
 ///
-/// Panics when `cfg.learning != 0` (the learning-aware redraw is a later
-/// phase); never for `count == 0` (returns an empty batch).
+/// Never for `count == 0` (returns an empty batch).
 pub fn emit_frames_with(
     cfg: &Config,
     rng: &mut RngState,
     probe: u16,
     count: usize,
 ) -> Vec<Vec<u8>> {
-    assert!(cfg.learning == 0, "learning-aware redraw is Phase 3");
     if count == 0 {
         return Vec::new();
     }
@@ -953,10 +956,46 @@ mod tests {
     }
 
     #[test]
-    fn emit_frames_refuses_learning_and_zero_count() {
+    fn emit_frames_learning_and_zero_count() {
+        // flood.c:381-383: learning switches the MAC builder off the fast
+        // path (fast_mac_eligible excludes learning), so the stream differs
+        // from the plain draw even with an empty learned ring — lengths
+        // stay identical.
+        let plain = emit_frames(&cfg("mac"), 42, 0, 4, 1);
         let mut c = cfg("mac");
         c.learning = 1;
-        assert!(std::panic::catch_unwind(|| emit_frames(&c, 42, 0, 4, 1)).is_err());
+        let learned = emit_frames(&c, 42, 0, 4, 1);
+        assert_eq!(plain.len(), learned.len());
+        assert_eq!(
+            plain.iter().map(Vec::len).sum::<usize>(),
+            learned.iter().map(Vec::len).sum::<usize>()
+        );
+        // `count == 0` still refuses (C would run forever; fixtures are
+        // bounded).
         assert!(std::panic::catch_unwind(|| emit_frames(&cfg("mac"), 42, 0, 0, 1)).is_err());
+    }
+
+    #[test]
+    fn emit_frames_redraws_around_learned_sources() {
+        // Learning-aware redraw: with a learned MAC in the ring, no built
+        // MAC-mode frame may spoof it (flood.c:381-383).  The learned MAC
+        // is taken from the plain stream itself so the guard demonstrably
+        // changes the output.
+        crate::learned::reset();
+        let plain = emit_frames(&cfg("mac"), 42, 0, 64, 1);
+        let learned_mac = [
+            plain[0][6],
+            plain[0][7],
+            plain[0][8],
+            plain[0][9],
+            plain[0][10],
+            plain[0][11],
+        ];
+        crate::learned::learn(&learned_mac);
+        let mut c = cfg("mac");
+        c.learning = 1;
+        let frames = emit_frames(&c, 42, 0, 64, 1);
+        assert!(frames.iter().all(|f| f[6..12] != learned_mac));
+        crate::learned::reset();
     }
 }
