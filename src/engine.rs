@@ -817,7 +817,11 @@ fn run_plain(
 /// C's main-loop break conditions: count budget and session duration.
 fn main_loop_continues(cfg: &Config, deps: &EngineDeps, tx: &TxPacer) -> bool {
     // C flood.c:790: the worker and main loops both run `while (is_running)`.
-    if deps.live_stop && crate::live::stop_requested() {
+    // The latch is GLOBAL — C's install_signals() runs before any branch, so
+    // SIGINT/SIGTERM stop offline runs too.  (The first port gated this on
+    // deps.live_stop, which made dry-runs un-Ctrl-C-able; the ported signal
+    // suite caught it.)
+    if crate::live::stop_requested() {
         return false;
     }
     if cfg.count > 0 && !tx.budget_open() {
