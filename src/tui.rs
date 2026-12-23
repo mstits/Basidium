@@ -20,6 +20,8 @@
 //!   string per 100 ms tick and written with a single `write` (C repaints
 //!   per-window); no SIGWINCH — the window size is re-probed each frame;
 //! - single TX thread: the per-thread breakdown shows one `T0` row;
+//! - additive beyond C: the PPS line carries a live wire-rate figure
+//!   (`fmt_wire_rate`, bytes x 8 from the shared inject counter);
 //! - the final report reflects the config as launched; live key edits
 //!   (OUI/VLAN/rate) affect the wire per tick (C: one global `conf`) but
 //!   are not folded back into the exit report.
@@ -223,6 +225,28 @@ enum Key {
     PgDn,
     Home,
     End,
+}
+
+/// Human wire-rate figure from a bit rate: Gb/s above 1 G, Mb/s above
+/// 1 M, kb/s above 1 k, plain b/s below.  Additive beyond C (which showed
+/// pps only).
+fn fmt_wire_rate(bps: u64) -> String {
+    const G: u64 = 1_000_000_000;
+    const M: u64 = 1_000_000;
+    const K: u64 = 1_000;
+    // Integer hundredths avoid the u64->f64 precision cast clippy denies;
+    // rates beyond 2^52 b/s cannot occur at these NICs anyway.
+    if bps >= G {
+        let hundredths = bps.saturating_mul(100) / G;
+        format!("{}.{:02} Gb/s", hundredths / 100, hundredths % 100)
+    } else if bps >= M {
+        let tenths = bps.saturating_mul(10) / M;
+        format!("{}.{} Mb/s", tenths / 10, tenths % 10)
+    } else if bps >= K {
+        format!("{} kb/s", bps / K)
+    } else {
+        format!("{bps} b/s")
+    }
 }
 
 /// Visible caret notation for control characters — mirrors ncurses
@@ -472,6 +496,8 @@ struct Tui {
     last_total: u64,
     last_tick: u64,
     cur_pps: u64,
+    last_bytes: u64,
+    cur_bps: u64,
     started: bool,
     paused: bool,
     started_at: u64,
@@ -506,12 +532,15 @@ impl Tui {
 
     /// C `update_per_second` (tui.c:142-176): once per wall second.
     fn update_per_second(&mut self, total: u64) {
+        let bytes = crate::live::bytes_total();
         let now = crate::engine::unix_now();
         if now == self.last_tick {
             return;
         }
         self.cur_pps = total.saturating_sub(self.last_total);
         self.last_total = total;
+        self.cur_bps = bytes.saturating_sub(self.last_bytes).saturating_mul(8);
+        self.last_bytes = bytes;
         self.last_tick = now;
         self.spark[self.spark_pos % SPARKLINE_LEN] = self.cur_pps;
         self.spark_pos = self.spark_pos.wrapping_add(1);
@@ -538,8 +567,15 @@ impl Tui {
                 line.push(' ');
                 continue;
             }
-            let idx = (self.spark_pos.wrapping_sub(w2) + i + SPARKLINE_LEN * 4) % SPARKLINE_LEN;
-            let level = ((self.spark[idx] * 8) / self.spark_max).min(8);
+            // Ring index of window slot i, counting back from the write
+            // position.  Reduce pos modulo the ring first: the first port
+            // added a fixed fudge to absorb the underflow, which overflowed
+            // (panic) in debug builds whenever pos < window width — i.e.
+            // during the TUI's first half-minute.
+            let pos = self.spark_pos % SPARKLINE_LEN;
+            let back = w2 - i; // 1..=w2 <= SPARKLINE_LEN
+            let idx = (pos + SPARKLINE_LEN - back) % SPARKLINE_LEN;
+            let level = (self.spark[idx].saturating_mul(8) / self.spark_max).min(8);
             line.push(SPARK_CHARS[usize::try_from(level).unwrap_or(0)]);
         }
         cv.put(row, col, C_GOOD, &line);
@@ -614,7 +650,11 @@ impl Tui {
             HEADER_H + 2,
             3,
             &format!("{C_GOOD}{C_BOLD}"),
-            &format!("PPS:    {:>12}", self.cur_pps),
+            &format!(
+                "PPS:    {:>12}   ({})",
+                self.cur_pps,
+                fmt_wire_rate(self.cur_bps)
+            ),
         );
         cv.put(HEADER_H + 3, 3, C_DIM, &format!("Total:  {total:>12}"));
         cv.put(
@@ -1644,6 +1684,8 @@ pub fn run(
         last_total: 0,
         last_tick: 0,
         cur_pps: 0,
+        last_bytes: 0,
+        cur_bps: 0,
         started: false,
         paused: false,
         started_at: 0,
@@ -1725,4 +1767,215 @@ fn join_engine(
     }
     eprintln!("basidium: engine thread panicked");
     crate::engine::EngineOutput::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// Headless `Tui`: identical field list to `run()`'s initializer — no
+    /// terminal required.  `reset_live_state()` clears the shared latches
+    /// so tests are order-independent.
+    fn tui() -> Tui {
+        crate::live::reset_live_state();
+        let cfg = crate::config::default_config();
+        Tui {
+            cell: Arc::new(std::sync::Mutex::new(crate::engine::TuiLive {
+                pps: cfg.pps,
+                stealth: cfg.stealth,
+                stealth_oui: cfg.stealth_oui,
+                vlan_id: cfg.vlan_id,
+                mode: crate::modes::MODES
+                    .iter()
+                    .position(|m| *m == cfg.mode)
+                    .and_then(|i| u8::try_from(i).ok())
+                    .unwrap_or(0),
+                ..crate::engine::TuiLive::default()
+            })),
+            cfg,
+            log: std::collections::VecDeque::new(),
+            spark: [0; SPARKLINE_LEN],
+            spark_pos: 0,
+            spark_fill: 0,
+            spark_max: 1,
+            last_total: 0,
+            last_bytes: 0,
+            cur_bps: 0,
+            last_tick: 0,
+            cur_pps: 0,
+            started: false,
+            paused: false,
+            started_at: 0,
+            overlay: Overlay::None,
+            intro_page: 0,
+            help_scroll: 0,
+            profile_names: Vec::new(),
+            profile_cursor: 0,
+            prompt: PromptKind::Oui,
+            prompt_buf: String::new(),
+            last_launch_ack: None,
+            last_baseline_ack: false,
+            quit: false,
+        }
+    }
+
+    /// `q` quits and raises the global stop latch (C `tui_input`).
+    #[test]
+    fn key_q_stops_and_quits() {
+        let mut t = tui();
+        assert!(t.handle_key(Key::Char('q'))); // the return IS the quit signal
+        assert!(crate::live::stop_requested());
+    }
+
+    /// `+`/`-` step the shared rate by 1000 with C's clamp: `+` from 0 jumps
+    /// to 1000 (unlimited -> paced), `-` at or below 1000 lands on 0.
+    #[test]
+    fn plus_minus_step_the_shared_rate() {
+        let mut t = tui();
+        t.handle_key(Key::Char('+'));
+        assert_eq!(t.cell.lock().unwrap().pps, 1000);
+        t.handle_key(Key::Char('+'));
+        t.handle_key(Key::Char('+'));
+        assert_eq!(t.cell.lock().unwrap().pps, 3000);
+        t.handle_key(Key::Char('-'));
+        assert_eq!(t.cell.lock().unwrap().pps, 2000);
+        t.handle_key(Key::Char('-'));
+        t.handle_key(Key::Char('-'));
+        assert_eq!(t.cell.lock().unwrap().pps, 0);
+    }
+
+    /// Space pauses only a started session; the pause is visible to
+    /// the sink through the global latch.
+    #[test]
+    fn space_pauses_only_after_start() {
+        let mut t = tui();
+        t.handle_key(Key::Char(' '));
+        assert!(!crate::live::paused());
+        t.handle_key(Key::Char('s'));
+        assert!(crate::live::STARTED.load(Ordering::SeqCst));
+        t.handle_key(Key::Char(' '));
+        assert!(crate::live::paused());
+        t.handle_key(Key::Char(' '));
+        assert!(!crate::live::paused());
+    }
+
+    /// `s`/Enter start the session exactly once.
+    #[test]
+    fn start_is_idempotent() {
+        let mut t = tui();
+        let logs_after_start = {
+            t.handle_key(Key::Enter);
+            t.log.len()
+        };
+        t.handle_key(Key::Char('s'));
+        assert_eq!(t.log.len(), logs_after_start);
+    }
+
+    /// `?` opens the help overlay; Esc closes it back to the dashboard.
+    #[test]
+    fn help_overlay_open_close() {
+        let mut t = tui();
+        t.handle_key(Key::Char('?'));
+        assert_eq!(t.overlay, Overlay::Help);
+        t.handle_key(Key::Esc);
+        assert_eq!(t.overlay, Overlay::None);
+    }
+
+    /// The OUI prompt round-trips: `o` opens it, typing fills the buffer,
+    /// Enter applies the parsed triple to the shared cell.
+    #[test]
+    fn oui_prompt_applies_to_cell() {
+        let mut t = tui();
+        t.handle_key(Key::Char('o'));
+        assert_eq!(t.overlay, Overlay::Prompt(PromptKind::Oui));
+        for c in "00:11:22".chars() {
+            t.handle_key(Key::Char(c));
+        }
+        assert_eq!(t.prompt_buf, "00:11:22");
+        t.handle_key(Key::Enter);
+        assert_eq!(t.overlay, Overlay::None);
+        assert_eq!(t.cell.lock().unwrap().stealth_oui, [0x00, 0x11, 0x22]);
+    }
+
+    /// `update_per_second`: deltas drive `cur_pps` and the sparkline ring.
+    #[test]
+    fn per_second_samples_feed_pps_and_spark() {
+        let mut t = tui();
+        t.last_tick = crate::engine::unix_now() - 1; // force the first tick
+        t.update_per_second(1000);
+        assert_eq!(t.cur_pps, 1000);
+        assert_eq!(t.spark_fill, 1);
+        assert_eq!(t.spark_max, 1000);
+        t.update_per_second(1000); // same second: ignored
+        assert_eq!(t.cur_pps, 1000);
+        t.last_tick -= 1;
+        t.update_per_second(3000);
+        assert_eq!(t.cur_pps, 2000);
+        assert_eq!(t.spark_fill, 2);
+        assert_eq!(t.spark_max, 2000);
+    }
+
+    /// The wire-rate figure: unit boundaries and zero.
+    #[test]
+    fn wire_rate_format() {
+        assert_eq!(fmt_wire_rate(0), "0 b/s");
+        assert_eq!(fmt_wire_rate(999), "999 b/s");
+        assert_eq!(fmt_wire_rate(1_000), "1 kb/s");
+        assert_eq!(fmt_wire_rate(1_500_000), "1.5 Mb/s");
+        assert_eq!(fmt_wire_rate(1_000_000_000), "1.00 Gb/s");
+        assert_eq!(fmt_wire_rate(12_345_678_901), "12.34 Gb/s"); // floor
+    }
+
+    /// `update_per_second` derives the bit rate from the shared byte
+    /// counter: 1000 frames of 60 B in one second = 480 kb/s.
+    #[test]
+    fn wire_rate_from_byte_counter() {
+        let mut t = tui();
+        t.last_tick = crate::engine::unix_now() - 1;
+        t.last_total = 0;
+        t.update_per_second(0);
+        assert_eq!(t.cur_bps, 0);
+        t.last_tick -= 1;
+        // Pretend 60_000 bytes landed this second (1000 x 60 B frames).
+        crate::live::debug_add_bytes(60_000);
+        t.update_per_second(1000);
+        assert_eq!(t.cur_bps, 60_000 * 8);
+    }
+
+    /// `put` renders controls as visible caret notation and truncates to
+    /// the panel width — raw ESC bytes must never reach the terminal.
+    #[test]
+    fn put_sanitizes_and_truncates() {
+        let mut cv = Canvas::new(6, 20);
+        cv.put(1, 1, C_RESET, "a\u{1b}[2Jb");
+        let rendered = cv.buf.clone();
+        assert!(rendered.contains("^["), "{rendered:?}"); // caret notation
+        // The raw OSC/CSI sequence must NOT survive as control bytes.
+        assert!(!rendered.contains("\u{1b}[2J"), "{rendered:?}");
+        cv.put(3, 1, C_RESET, &"x".repeat(100));
+        let rendered = cv.buf.clone();
+        assert!(rendered.matches('x').count() <= 19);
+    }
+
+    /// The sparkline renders the ramp for filled samples and blanks the
+    /// rest of the window.  C parity note: the window anchors on the ring
+    /// (newest at the right); C renders nothing until the ring covers the
+    /// window, and the port matches after the ring-index fix.
+    #[test]
+    fn sparkline_renders_ramp() {
+        let mut t = tui();
+        let now = crate::engine::unix_now();
+        let mut total = 0_u64;
+        for i in 0..(SPARKLINE_LEN as u64) {
+            t.last_tick = now + i + 1; // never equal to the real second
+            total += if i % 2 == 0 { 1000 } else { 500 };
+            t.update_per_second(total);
+        }
+        let mut cv = Canvas::new(3, 60);
+        t.draw_sparkline(&mut cv, 1, 1, 50);
+        let rendered = cv.buf.clone();
+        assert!(rendered.contains('█'), "{rendered:?}"); // the 1000-pps slots
+        assert!(rendered.contains('▄'), "{rendered:?}"); // the 500-pps slots
+    }
 }

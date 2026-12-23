@@ -62,7 +62,7 @@ documented libpcap FFI.
   with the "exit 2 = regression" contract).
 - The TUI is now pure-std ANSI — no ncurses dependency — with the same
   keys, panels, disclaimer/intro/help overlays, and profiles menu.
-- Tests: 122 `cargo test` cases — 109 unit/integration plus a 13-case
+- Tests: 136 `cargo test` cases — 123 unit/integration plus a 13-case
   CLI integration suite ported line-by-line from the retired C shell
   suite (exit-code matrices, print-config arithmetic, signal graceful
   stop, report-form parsing, frame invariants) — plus the golden
@@ -161,7 +161,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full list with code locations.
   now error out instead of corrupting state), `sigaction` + SIGPIPE
   ignored, OS-entropy RNG seeding, and a `clock_gettime`-based
   per-packet rate limiter.
-- **`cargo test`** — 122 tests (unit/integration plus a 13-case CLI
+- **`cargo test`** — 136 tests (unit/integration plus a 13-case CLI
   suite ported 1:1 from the retired C shell suite) covering every
   flag, error path, packet builder (via `--pcap-out`), RNG
   determinism, profile loader, diff regression detection, NCCL
@@ -398,7 +398,7 @@ sudo make install PREFIX=/opt/local
 # 14-check self-test suite (packet builders + TCO/NCCL parsers)
 make selftest
 
-# Unit + integration tests (122 tests: every flag accept/reject path,
+# Unit + integration tests (136 tests: every flag accept/reject path,
 # packet-builder content via pcap-out, RNG determinism, profile loader,
 # diff regression detection, NCCL subprocess + degradation stubs, pcap
 # round-trips, exit contracts, signal graceful stop).  Does not need
