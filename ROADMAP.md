@@ -14,7 +14,7 @@ the engine, judged by four bars:
 | **Optimized** | TX fast path meets or beats C's Mpps/core on identical hardware and run configs; no allocation in the steady-state send loop; equal or better pps accuracy at low rates |
 | **Stable** | No panics on any input path (no `unwrap`/`expect` outside startup and tests); graceful SIGINT/SIGTERM behavior preserved; MSRV pinned |
 | **Secure** | `unsafe` confined to named, audited socket/BPF shims with documented invariants; `cargo-deny` + `cargo-audit` in CI; every parser fuzz-clean under `cargo-fuzz` |
-| **Reliable** | Contract parity pinned by tests: every CLI flag and exit code (including `--stop-on-degradation` → 2), NDJSON/CSV/compact report schemas, `--seed`/`--diff` determinism, and the 163-assertion regression suite passing against the Rust binary |
+| **Reliable** | Contract parity pinned by tests: every CLI flag and exit code (including `--stop-on-degradation` → 2), NDJSON/CSV/compact report schemas, `--seed`/`--diff` determinism, `cargo test` plus the 44-case golden harness passing against the Rust binary |
 
 Why: v2.6.1 alone shipped an ASan-confirmed stack overflow
 (`-J 9216 -V N --qinq M`), a divide-by-zero SIGFPE, and a silently disabled
@@ -230,16 +230,27 @@ tooling constraint — the golden fixtures carry those regression duties.
   is built once in the destination language, not twice
 - Miri on the logic crates; zero UB tolerable anywhere
 
-## Phase 4 — TUI
+## Phase 4 — TUI — COMPLETE (2026-12-23)
 
-- `tui.c` (~48 KB of ncurses) → ratatui: same key bindings, same panels,
-  same profile save/load flow; CLI-only build remains the fallback
+- `tui.c` (~48 KB of ncurses) → `src/tui.rs`: pure-std ANSI, not ratatui —
+  the migrated repo builds offline, no ncurses dependency.  Same key
+  bindings, same panels (header/stats/sparkline/config/NCCL/log/keys),
+  same disclaimer/intro/help/profile overlays, same STANDBY gate and
+  fail-open alert.  Keys and panel content are the contract, pixels are
+  not (per the risk note below — upheld by design).
 
-## Phase 5 — Cutover
+## Phase 5 — Cutover — COMPLETE (2026-12-23)
 
-- Single Rust binary replaces all C; man page regenerated; README rewritten
-  around the Rust source layout
-- v2.7 is the last C release: bug fixes only, no new features
+- Every `.c`/`.h` deleted (basidium, flood, nccl, tco, profiles,
+  nic_stats, report, diff, tui), plus `tests/run-all.sh` and
+  `tests/rng_probe.c` — the end state above is reached: no C code at all.
+- Makefile rewritten cargo-only (`make test` = `cargo test`, `make golden`
+  verifies the Rust binary against the frozen C captures under
+  `--contract rust`); man page + README rewritten around the Rust layout;
+  version stamped 3.0.0.
+- Remaining open item, on-metal only: the perf gate (TX fast path
+  Mpps/core) and live TUI interaction on real interfaces — tracked for
+  the PR target system.
 
 ## v2.7 Scope (interim, in C)
 
@@ -257,8 +268,8 @@ tooling constraint — the golden fixtures carry those regression duties.
   frames. The perf gate blocks the merge.
 - **TUI drift.** ncurses → ratatui will not be pixel-identical; key bindings
   and panel content are the contract, pixel positions are not.
-- **Two toolchains.** CI runs both suites until cutover. Drift between them
-  is caught by the differential harness, not by hope.
+- ~~**Two toolchains.**~~ RESOLVED at cutover: one toolchain remains; the
+  differential harness ran both to parity (44/44) until the C code retired.
 
 ## Non-Goals (unchanged from README Scope)
 

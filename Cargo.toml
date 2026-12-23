@@ -1,6 +1,6 @@
 [package]
 name = "basidium"
-version = "3.0.0-alpha.0"
+version = "3.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Layer-2 fabric stress + NCCL correlation + reproducible-diff harness for lab qualification of GPU cluster fabrics (Rust implementation)"

@@ -1,7 +1,7 @@
 {
   "tool_version": "{\"version\": \"2.6.1\"}",
   "seed": "42",
-  "notes": "C binary is the oracle; wire fixtures are byte-exact, report fixtures structural (volatile keys masked).",
+  "notes": "Captured from the C binary (v2.6.1), retired at the Phase 5 cutover; wire fixtures are byte-exact, report fixtures structural (volatile keys masked).  The Rust build verifies against these frozen captures under --contract rust. Amendment at cutover: stdout-version-json re-pinned for the 3.0.0 version stamp (metadata only; all behavior fixtures unchanged).",
   "cases": [
     {
       "id": "pcap-mac",
@@ -604,7 +604,7 @@
       ],
       "expect_exit": 0,
       "exit": 0,
-      "stdout_sha256": "cff4272f86b59ab9ea8717dfbdffe7a4c28b48670ce16ebb6f19e166a4a6c214"
+      "stdout_sha256": "b5dacd471f7b18a041b2f16a8fb5dfadb883e9cc70e48bfa09c2e7b639c063d5"
     },
     {
       "id": "stdout-list-modes",
