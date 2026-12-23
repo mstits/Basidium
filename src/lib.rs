@@ -41,6 +41,7 @@ pub mod nic_stats;
 pub mod profiles;
 pub mod report;
 pub mod rng;
+pub mod selftest;
 pub mod tco;
 
 #[cfg(test)]
