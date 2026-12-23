@@ -3,7 +3,9 @@
 Written 2026-12-23 during the v2.6.1 adversarial audit, before the Rust
 migration. Grounding rule: every threat cites code evidence; unverified ideas
 are labeled HYPOTHESIS and must be confirmed or exploited before they drive
-design. Companion documents: ROADMAP.md (phases), tests/golden/ (frozen
+design. Citations name the v2.6.1 C sources (deleted at the 3.0.0 cutover);
+the findings carry over as contract amendments where noted, and the evidence
+lines are historical anchors, not current code. Companion documents: ROADMAP.md (phases), tests/golden/ (frozen
 contract), AUDIT.md (full findings — pending squad completion).
 
 ## 1. What are we building?

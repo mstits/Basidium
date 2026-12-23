@@ -14,7 +14,7 @@ It supports CAM table flooding, gratuitous ARP storms, DHCP starvation,
 802.1Qbb PFC PAUSE injection, IPv6 Neighbor Discovery flooding, IGMP snooping
 exhaustion, LLDP CPU-path stress, STP Topology Change flooding, VLAN range
 cycling, QinQ double-tagging, rate sweeps, burst pacing, switch fail-open
-detection, NCCL correlation, and an optional ncurses TUI.
+detection, NCCL correlation, and an interactive ANSI dashboard TUI.
 .PP
 All injection requires raw socket privileges.
 .B sudo
@@ -188,8 +188,7 @@ Verbose per-thread and live PPS output.
 JSON event log.
 .TP
 .B \-\-tui
-Ncurses TUI (requires
-.BR "make TUI=1" ).
+Interactive dashboard (pure-std ANSI, built in).
 .TP
 .BI \-\-report " [file]"
 JSON session report on exit.

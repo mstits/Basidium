@@ -416,33 +416,34 @@ make golden
 ```sh
 # ---- Build ----
 make                          # cargo build -> target/debug/basidium
+                              # (release: make release -> target/release/basidium)
 
 # ---- Basic Stress ----
-sudo ./basidium -i eth0 -t 4                         # MAC CAM flood, 4 threads
-sudo ./basidium -i eth0 -M arp -r 5000 --tui         # ARP storm at 5000 pps with TUI
-sudo ./basidium -i eth0 -M pfc                       # PFC PAUSE flood on RDMA priority 3
-sudo ./basidium -i eth0 -M igmp -t 4                 # IGMP snooping exhaustion
+sudo target/debug/basidium -i eth0 -t 4                         # MAC CAM flood, 4 threads
+sudo target/debug/basidium -i eth0 -M arp -r 5000 --tui         # ARP storm at 5000 pps with TUI
+sudo target/debug/basidium -i eth0 -M pfc                       # PFC PAUSE flood on RDMA priority 3
+sudo target/debug/basidium -i eth0 -M igmp -t 4                 # IGMP snooping exhaustion
 
 # ---- Rate Sweep + NCCL Correlation ----
-sudo ./basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report
+sudo target/debug/basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report
 
 # ---- TCO Scenario ----
-sudo ./basidium -i eth0 --scenario pfc-ramp.tco --nccl --report
+sudo target/debug/basidium -i eth0 --scenario pfc-ramp.tco --nccl --report
 
 # ---- Fail-Open Detection ----
-sudo ./basidium -i eth0 --detect -A --tui
+sudo target/debug/basidium -i eth0 --detect -A --tui
 
 # ---- Dry Run (no sudo, no NIC) ----
-./basidium --dry-run -M pfc -n 1000
+target/debug/basidium --dry-run -M pfc -n 1000
 
 # ---- Regression Detection ----
-sudo ./basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report=baseline.json --seed 42
+sudo target/debug/basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report=baseline.json --seed 42
 # ... after a firmware change, repeat the run, then compare:
-sudo ./basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report=today.json --seed 42
+sudo target/debug/basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report=today.json --seed 42
 basidium --diff baseline.json today.json --diff-threshold-busbw -10
 
 # ---- Fail-fast scripted gate ----
-sudo ./basidium -i eth0 --scenario examples/pfc-recovery.tco --nccl \
+sudo target/debug/basidium -i eth0 --scenario examples/pfc-recovery.tco --nccl \
     --stop-on-degradation 30 --stop-on-failopen --report=ci.json
 # Exit 2 means regression — fail the job.
 ```
@@ -656,7 +657,7 @@ done
 ./poll-snmp.sh | tee snmp-log.txt &
 
 # Terminal 2: run Basidium sweep
-sudo ./basidium -i eth0 --sweep 1000:100000:10000:5 --report sweep.json
+sudo target/debug/basidium -i eth0 --sweep 1000:100000:10000:5 --report sweep.json
 ```
 
 ### Python: correlate sweep report with SNMP
@@ -723,7 +724,7 @@ if sweep:
 snmptrapd -f -Lo -c /etc/snmp/snmptrapd.conf &
 
 # Run STP TCN flood
-sudo ./basidium -i eth0 -M stp -r 100 -l events.json
+sudo target/debug/basidium -i eth0 -M stp -r 100 -l events.json
 
 # Count topology change traps received
 grep -c "topologyChange" /var/log/snmptrapd.log
@@ -754,7 +755,7 @@ sequenceDiagram
 ```
 
 ```sh
-sudo ./basidium -i eth0 --detect -A --tui
+sudo target/debug/basidium -i eth0 --detect -A --tui
 ```
 
 > **Platform note:** `--detect` relies on the kernel not echoing your own
@@ -787,10 +788,10 @@ flowchart LR
 
 ```sh
 # Standard sweep (no NCCL)
-sudo ./basidium -i eth0 --sweep 1000:100000:10000:5 --report /tmp/report.json
+sudo target/debug/basidium -i eth0 --sweep 1000:100000:10000:5 --report /tmp/report.json
 
 # NCCL-correlated sweep — measures busbw at each congestion level
-sudo ./basidium -i eth0 -M pfc --sweep 1000:50000:5000:30 --nccl --report
+sudo target/debug/basidium -i eth0 -M pfc --sweep 1000:50000:5000:30 --nccl --report
 ```
 
 When `--sweep` and `--nccl` are both active, Basidium launches an NCCL test at each sweep step and waits for it to complete before advancing to the next PPS level. The first step's busbw becomes the baseline; subsequent steps report degradation relative to that baseline. This produces per-step correlation showing exactly how congestion affects application-layer throughput.
@@ -864,10 +865,10 @@ mac   1000  30  nccl     # recovery baseline
 
 ```sh
 # Run scenario with NCCL correlation
-sudo ./basidium -i eth0 --scenario /path/to/scenario.tco --nccl --report
+sudo target/debug/basidium -i eth0 --scenario /path/to/scenario.tco --nccl --report
 
 # Run scenario without NCCL
-sudo ./basidium -i eth0 --scenario examples/pfc-stress-ramp.tco --report
+sudo target/debug/basidium -i eth0 --scenario examples/pfc-stress-ramp.tco --report
 ```
 
 ### Example Report (with NCCL)
@@ -948,7 +949,7 @@ both mean "stop at 30% drop"), the run halts and exits 2 immediately.
 
 ```sh
 # Fail-fast gate: halt at 30% NCCL drop OR first fail-open detection
-sudo ./basidium -i eth0 --scenario qual.tco --nccl --seed 42 \
+sudo target/debug/basidium -i eth0 --scenario qual.tco --nccl --seed 42 \
     --stop-on-degradation 30 --stop-on-failopen --report=ci.json
 # Exit 2 means regression — fail the job.
 ```
@@ -969,7 +970,7 @@ IEEE 802.3 MAC Control frame layout for PFC mode:
 Default priority 3 is the standard lossless class on Mellanox/NVIDIA ConnectX and BlueField. Only the target priority bit is set in the PEV; all other quanta are zero.
 
 ```sh
-sudo ./basidium -i eth0 -M pfc -V 100 --pfc-priority 3 --pfc-quanta 65535
+sudo target/debug/basidium -i eth0 -M pfc -V 100 --pfc-priority 3 --pfc-quanta 65535
 ```
 
 ### Note on Apple RDMA over Thunderbolt 5
@@ -997,7 +998,7 @@ With `-V 100 --qinq 200` the wire format is:
 Useful for provider bridges (802.1ad), metro Ethernet, and L2VPN stitching.
 
 ```sh
-sudo ./basidium -i eth0 -V 100 --qinq 200 -t 4
+sudo target/debug/basidium -i eth0 -V 100 --qinq 200 -t 4
 ```
 
 ---
@@ -1016,8 +1017,8 @@ All fields — VLAN, PFC, sweep, burst, detect, QinQ, payload, threads, rate —
 # Save from TUI: press p → s → type name → Enter
 
 # Load from CLI
-sudo ./basidium --profile rdma-stress
-sudo ./basidium --profile stp-flood
+sudo target/debug/basidium --profile rdma-stress
+sudo target/debug/basidium --profile stp-flood
 
 # List saved profiles
 basidium --list-profiles

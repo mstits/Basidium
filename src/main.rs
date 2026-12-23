@@ -1016,35 +1016,38 @@ fn run_engine(cfg: &Config) -> i32 {
     };
     let probe = builders::probe_signature_for(seed);
 
-    // Signals + sniffer (basidium.c:703-728): live and replay runs only.
+    // Signals are global (basidium.c: install_signals() runs before the
+    // sniffer branch, so dry-run/report-only runs still stop gracefully on
+    // SIGINT/SIGTERM — the C suite's section 15 pins exit 0 for both).
+    live::install_signal_handlers();
+
+    // The sniffer (basidium.c:703-728): live and replay runs only.
     // The sniffer serves learning, the adaptive throttle, and fail-open
     // detection; C prints the one-line notice and sleeps a full second
     // before the workers start so the sniffer is listening first.
-    if is_live || is_replay {
-        live::install_signal_handlers();
-        if cfg.learning != 0 || cfg.adaptive != 0 || cfg.detect_failopen != 0 {
-            let flags = live::SniffFlags {
-                learning: cfg.learning != 0,
-                adaptive: cfg.adaptive != 0,
-                detect: cfg.detect_failopen != 0,
-            };
-            if let Err(e) = live::spawn_sniffer(
-                cfg.interface.clone(),
-                flags,
-                probe,
-                cfg.stop_on_failopen != 0,
-            ) {
-                errx(1, &format!("failed to start sniffer thread: {e}"));
-            }
-            if cfg.ndjson == 0 {
-                println!(
-                    "Sniffer running (learning={} adaptive={} detect={})",
-                    cfg.learning, cfg.adaptive, cfg.detect_failopen
-                );
-                let _ = std::io::Write::flush(&mut std::io::stdout());
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
+    if is_live || is_replay && (cfg.learning != 0 || cfg.adaptive != 0 || cfg.detect_failopen != 0)
+    {
+        let flags = live::SniffFlags {
+            learning: cfg.learning != 0,
+            adaptive: cfg.adaptive != 0,
+            detect: cfg.detect_failopen != 0,
+        };
+        if let Err(e) = live::spawn_sniffer(
+            cfg.interface.clone(),
+            flags,
+            probe,
+            cfg.stop_on_failopen != 0,
+        ) {
+            errx(1, &format!("failed to start sniffer thread: {e}"));
         }
+        if cfg.ndjson == 0 {
+            println!(
+                "Sniffer running (learning={} adaptive={} detect={})",
+                cfg.learning, cfg.adaptive, cfg.detect_failopen
+            );
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
 
     // --pcap-replay (basidium.c:770-780): replay a capture onto the wire.
