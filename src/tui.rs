@@ -218,6 +218,22 @@ enum Key {
     End,
 }
 
+/// Visible caret notation for control characters — mirrors ncurses
+/// `unctrl()`: C0 → `^X`, DEL → `^?`, C1 (0x80-0x9f) → `?`.
+fn unctrl(c: char) -> String {
+    let n = u32::from(c);
+    if c == '\u{7f}' {
+        "^?".to_string()
+    } else if n < 0x20 {
+        let letter = char::from(b'@' + u8::try_from(n).unwrap_or(b'?'));
+        format!("^{letter}")
+    } else if (0x80..=0x9f).contains(&n) {
+        "?".to_string()
+    } else {
+        c.to_string()
+    }
+}
+
 /// One non-blocking stdin byte (fd 0).
 fn read_byte() -> Option<u8> {
     // SAFETY: one-byte read into a stack buffer; -1/EAGAIN → None.
@@ -345,7 +361,14 @@ impl Canvas {
             return;
         }
         let width = self.cols.saturating_sub(col + 1);
-        let cut: String = text.chars().take(usize::from(width)).collect();
+        // C0/C1 controls render as visible caret notation (ncurses unctrl
+        // semantics) BEFORE truncation, so panel text keeps its column
+        // layout.  Raw ESC/OSC bytes from profile names, NCCL summaries,
+        // event-log lines, or pcap filenames must never reach the terminal:
+        // ncurses sanitized them; this renderer would otherwise let a
+        // loaded file re-draw the screen or hijack the cursor.
+        let clean: String = text.chars().map(unctrl).collect();
+        let cut: String = clean.chars().take(usize::from(width)).collect();
         self.at(row, col);
         self.buf.push_str(style);
         self.buf.push_str(&cut);

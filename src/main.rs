@@ -1111,6 +1111,13 @@ fn run_tui_mode(cfg: &Config, is_live: bool, seed: u64, probe: u16) -> i32 {
         stealth: cfg.stealth,
         stealth_oui: cfg.stealth_oui,
         vlan_id: cfg.vlan_id,
+        mode: u8::try_from(
+            crate::modes::MODES
+                .iter()
+                .position(|m| *m == cfg.mode)
+                .unwrap_or(0),
+        )
+        .unwrap_or(0),
         ..engine::TuiLive::default()
     }));
     let eng_cell = std::sync::Arc::clone(&cell);
@@ -1129,6 +1136,14 @@ fn run_tui_mode(cfg: &Config, is_live: bool, seed: u64, probe: u16) -> i32 {
     let failopen_exit = is_live && cfg.detect_failopen != 0 && live::fail_open_detected();
     finish_run(cfg, &out, failopen_exit)
 }
+
+/// (sink, successful-send counter, shared rate cell) — what the live sink
+/// publishes for the engine; all None where offline.
+type SinkParts = (
+    Option<Box<dyn engine::FrameSink>>,
+    Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
+);
 
 /// The engine run body shared by the CLI and TUI paths: clock, sink,
 /// counter, deps, `run_offline`.
@@ -1158,25 +1173,23 @@ fn run_engine_inner(
     // transmit through libpcap; --pcap-out dumps to a file INSTEAD of
     // injecting (C's `if (global_pd) ... else if (pcap_inject...)`); every
     // other offline mode just counts frames.
-    let (sink_box, counter_arc): (
-        Option<Box<dyn engine::FrameSink>>,
-        Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    ) = if is_live {
+    let (sink_box, counter_arc, rate_arc): SinkParts = if is_live {
         match live::LiveSink::open(cfg) {
             Ok(ls) => {
                 let c = ls.counter();
-                (Some(Box::new(ls)), Some(c))
+                let r = ls.rate_cell();
+                (Some(Box::new(ls)), Some(c), Some(r))
             }
             // C's worker warns and returns — the run continues, total stays
             // 0 (flood.c:737-742).
             Err(msg) => {
                 eprintln!("Worker 0 open failed: {msg}");
-                (None, None)
+                (None, None, None)
             }
         }
     } else if cfg.dry_run == 0 && !cfg.pcap_out_file.is_empty() {
         match std::fs::File::create(&cfg.pcap_out_file) {
-            Ok(f) => (Some(Box::new(engine::PcapSink::new(f))), None),
+            Ok(f) => (Some(Box::new(engine::PcapSink::new(f))), None, None),
             Err(e) => {
                 eprintln!("Cannot open pcap output: {}", cfg.pcap_out_file);
                 eprintln!("basidium: {e}");
@@ -1184,7 +1197,7 @@ fn run_engine_inner(
             }
         }
     } else {
-        (None, None)
+        (None, None, None)
     };
 
     // The successful-send counter: the sink's own when it opened, a pinned
@@ -1210,6 +1223,8 @@ fn run_engine_inner(
         probe,
         live_stop: is_live,
         sent_counter: counter,
+        rate_cell: rate_arc,
+        live: is_live,
         tui_cell,
     };
 
