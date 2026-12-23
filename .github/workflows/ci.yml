@@ -8,8 +8,9 @@
 # change — MSRV floor is 1.85, Cargo.toml rust-version).  Bump the pin and
 # reconcile new lints in the same commit.
 #
-# Open follow-ups tracked in ROADMAP.md: cargo-fuzz smoke targets for the
-# parsers, perf smoke for the TX fast path.
+# The parser fuzz-smoke suite (tests/fuzz_smoke.rs) runs in the rust-test
+# lane.  Open follow-ups tracked in ROADMAP.md: nightly cargo-fuzz targets,
+# perf smoke for the TX fast path.
 name: ci
 
 on:
