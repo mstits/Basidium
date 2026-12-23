@@ -411,6 +411,13 @@ impl Canvas {
         if h < 2 || w < 4 || row + h > self.rows + 1 || col + w > self.cols + 1 {
             return;
         }
+        // Clear the interior first (C drew overlays in fresh ncurses
+        // windows, which blank their region): dashboard text beneath an
+        // overlay must not bleed through it.
+        let blank = " ".repeat(usize::from(w.saturating_sub(2)));
+        for r in row..(row + h) {
+            self.put(r, col + 1, C_RESET, &blank);
+        }
         let mut top = String::new();
         top.push(GL_CORNER);
         for _ in 0..w.saturating_sub(2) {
@@ -909,6 +916,12 @@ impl Tui {
         // ---- keys bar ----
         let keys = if !self.started {
             "[s/Enter]start  [o]ui  [+/-]rate  [p]rofiles  [?]help  [q]uit".to_string()
+        } else if self.paused {
+            if self.cfg.nccl != 0 {
+                "[sp]resume  [+/-]rate  [o]ui  [p]rofiles  [n]ccl  [b]aseline  [l]oad-pcap  [?]help  [q]uit".to_string()
+            } else {
+                "[sp]resume  [+/-]rate  [o]ui  [p]rofiles  [l]oad-pcap  [?]help  [q]uit".to_string()
+            }
         } else if self.cfg.nccl != 0 {
             "[sp]pause  [+/-]rate  [o]ui  [p]rofiles  [n]ccl  [b]aseline  [l]oad-pcap  [?]help  [q]uit".to_string()
         } else {
@@ -1977,5 +1990,155 @@ mod tests {
         let rendered = cv.buf.clone();
         assert!(rendered.contains('█'), "{rendered:?}"); // the 1000-pps slots
         assert!(rendered.contains('▄'), "{rendered:?}"); // the 500-pps slots
+    }
+}
+
+#[cfg(test)]
+mod render_dump {
+    //! Throwaway: render representative frames to /tmp for design review.
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Design-review harness: renders representative frames to /tmp.
+    /// Ignored by default — run with `cargo test --lib render_dump \
+    /// -- --ignored --nocapture` when reviewing UI changes.
+    #[test]
+    #[ignore = "design-review harness; run explicitly with --ignored"]
+    fn dump_frames() {
+        crate::live::reset_live_state();
+        let cfg = crate::config::default_config();
+        let cell = Arc::new(Mutex::new(crate::engine::TuiLive {
+            pps: 250_000,
+            ..crate::engine::TuiLive::default()
+        }));
+        let mut t = Tui {
+            cell: Arc::clone(&cell),
+            cfg,
+            log: std::collections::VecDeque::new(),
+            spark: [0; SPARKLINE_LEN],
+            spark_pos: 0,
+            spark_fill: 0,
+            spark_max: 1,
+            last_total: 0,
+            last_bytes: 0,
+            cur_bps: 0,
+            last_tick: 0,
+            cur_pps: 0,
+            started: false,
+            paused: false,
+            started_at: 0,
+            overlay: Overlay::None,
+            intro_page: 0,
+            help_scroll: 0,
+            profile_names: Vec::new(),
+            profile_cursor: 0,
+            prompt: PromptKind::Oui,
+            prompt_buf: String::new(),
+            last_launch_ack: None,
+            last_baseline_ack: false,
+            quit: false,
+        };
+        // realistic run: filled spark, some pps history, event lines
+        let now = crate::engine::unix_now();
+        let mut total = 0_u64;
+        for i in 0..(SPARKLINE_LEN as u64) {
+            t.last_tick = now + i + 1;
+            total += 243_000 + (i * 3_700) % 21_000;
+            t.update_per_second(total);
+        }
+        for line in [
+            "info  | launching mode tcp-syn on eth0",
+            "info  | NCCL ring busbw 187.4 GB/s (last probe)",
+            "warn  | fail-open: send backlog, stepping down",
+            "info  | sniffer learned 12 source MACs",
+            "error | Worker 0: injection failed: permission denied",
+        ] {
+            t.log(line);
+        }
+        // State A: running
+        t.started = true;
+        t.cur_pps = 247_311;
+        t.cur_bps = 247_311 * 8 * 60; // 60 B frames
+        t.started_at = crate::engine::unix_now() - 42;
+        crate::live::STARTED.store(true, Ordering::SeqCst);
+        let cv = t.render_frame_for_dump(24, 100);
+        strip_to("/tmp/tui_a_running.txt", cv.buf.as_bytes());
+        // State B: paused
+        t.paused = true;
+        crate::live::PAUSED.store(true, Ordering::SeqCst);
+        let cv = t.render_frame_for_dump(24, 100);
+        strip_to("/tmp/tui_b_paused.txt", cv.buf.as_bytes());
+        t.paused = false;
+        crate::live::PAUSED.store(false, Ordering::SeqCst);
+        // State C: help
+        t.handle_key(Key::Char('?'));
+        let cv = t.render_frame_for_dump(24, 100);
+        strip_to("/tmp/tui_c_help.txt", cv.buf.as_bytes());
+        // State D: narrow terminal (80x24 baseline)
+        t.overlay = Overlay::None;
+        let cv = t.render_frame_for_dump(24, 80);
+        strip_to("/tmp/tui_d_80col.txt", cv.buf.as_bytes());
+    }
+
+    impl Tui {
+        fn render_frame_for_dump(&mut self, rows: u16, cols: u16) -> Canvas {
+            let mut cv = Canvas::new(rows, cols);
+            self.draw_main(&mut cv, rows, cols);
+            if self.overlay == Overlay::Help {
+                self.draw_help(&mut cv, rows, cols);
+            }
+            cv
+        }
+    }
+
+    fn strip_to(path: &str, buf: &[u8]) {
+        // Decode cursor-position escapes into a grid so the dump shows the
+        // real layout (the canvas addresses rows, it never prints \n).
+        let text = String::from_utf8_lossy(buf).into_owned();
+        let mut grid: Vec<Vec<char>> = vec![vec![' '; 120]; 40];
+        let (mut r, mut c) = (0_u16, 0_u16);
+        let mut idx = 0;
+        let bytes = text.as_bytes();
+        while idx < bytes.len() {
+            if bytes[idx] == 0x1b {
+                // \x1b[<row>;<col>H  or  \x1b[<style>m
+                let mut j = idx + 2; // skip ESC [
+                let mut params = String::new();
+                while j < bytes.len() && bytes[j].is_ascii_digit()
+                    || j < bytes.len() && bytes[j] == b';'
+                {
+                    params.push(bytes[j] as char);
+                    j += 1;
+                }
+                let final_byte = if j < bytes.len() { bytes[j] } else { b'H' };
+                if final_byte == b'H' {
+                    let mut it = params.split(';');
+                    if let Some(rs) = it.next() {
+                        if let Ok(rr) = rs.parse::<u16>() {
+                            r = rr.saturating_sub(1);
+                        }
+                    }
+                    if let Some(cs) = it.next() {
+                        if let Ok(cc) = cs.parse::<u16>() {
+                            c = cc.saturating_sub(1);
+                        }
+                    }
+                }
+                idx = j + 1;
+            } else {
+                let ch = text[idx..].chars().next().unwrap_or(' ');
+                if usize::from(r) < grid.len() && usize::from(c) < 119 {
+                    grid[usize::from(r)][usize::from(c)] = ch;
+                    c += u16::try_from(ch.len_utf8()).unwrap_or(1);
+                }
+                idx += ch.len_utf8();
+            }
+        }
+        let out: String = grid
+            .into_iter()
+            .map(|row| row.into_iter().collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(path, out).unwrap();
     }
 }
