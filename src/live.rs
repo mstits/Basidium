@@ -99,6 +99,23 @@ pub fn sent_total() -> u64 {
 /// C `fail_open_detected`.
 static FAIL_OPEN: AtomicBool = AtomicBool::new(false);
 
+/// Bytes successfully injected since the run began (frames x wire length).
+/// The TUI derives the live wire-rate figure from it; C showed pps only.
+static BYTES_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// Bytes injected so far (see `BYTES_TOTAL`).
+#[must_use]
+pub fn bytes_total() -> u64 {
+    BYTES_TOTAL.load(Ordering::SeqCst)
+}
+
+/// Test hook: add to the shared byte counter (the sink is not
+/// constructible headlessly — it needs a live pcap handle).
+#[doc(hidden)]
+pub fn debug_add_bytes(n: u64) {
+    BYTES_TOTAL.fetch_add(n, Ordering::SeqCst);
+}
+
 /// Signal handler: flip the stop flag — async-signal-safe.
 extern "C" fn on_signal(_sig: std::os::raw::c_int) {
     STOP.store(true, Ordering::SeqCst);
@@ -138,6 +155,7 @@ pub fn reset_live_state() {
     STOP.store(false, Ordering::SeqCst);
     FAIL_OPEN.store(false, Ordering::SeqCst);
     BCAST_RX.store(0, Ordering::SeqCst);
+    BYTES_TOTAL.store(0, Ordering::SeqCst);
     learned::reset();
 }
 
@@ -403,6 +421,7 @@ impl FrameSink for LiveSink {
         if self.tx.send(frame) {
             self.state.inject_failures = 0;
             self.sent.fetch_add(1, Ordering::SeqCst);
+            BYTES_TOTAL.fetch_add(u64::try_from(frame.len()).unwrap_or(0), Ordering::SeqCst);
         } else {
             self.state.inject_failures += 1;
             if !self.state.warned {
@@ -597,6 +616,7 @@ pub fn run_replay(cfg: &Config) -> Result<crate::engine::EngineOutput, String> {
         }
         if tx.send(&rec.data) {
             total += 1;
+            BYTES_TOTAL.fetch_add(u64::try_from(rec.data.len()).unwrap_or(0), Ordering::SeqCst);
         } else if !warned {
             // C warns once (flood.c:1005-1011) and keeps replaying.
             warned = true;
