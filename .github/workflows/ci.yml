@@ -1,8 +1,15 @@
 # Basidium CI — Rust-only since the 3.0.0 cutover.
 # The C oracle's lanes (make + tests/run-all.sh + --verify against ./basidium)
 # retired with the C code; `make golden` now verifies the Rust binary against
-# the frozen C captures.  Open follow-ups tracked in ROADMAP.md: cargo-fuzz
-# smoke targets for the parsers, perf smoke for the TX fast path.
+# the frozen C captures.
+#
+# Toolchain is pinned to the version the gates are actually run at locally
+# (stable moves under clippy's feet; new lints would red CI without any code
+# change — MSRV floor is 1.85, Cargo.toml rust-version).  Bump the pin and
+# reconcile new lints in the same commit.
+#
+# Open follow-ups tracked in ROADMAP.md: cargo-fuzz smoke targets for the
+# parsers, perf smoke for the TX fast path.
 name: ci
 
 on:
@@ -14,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: rustfmt
       - run: cargo fmt --check
@@ -23,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: clippy
       - run: cargo clippy --all-targets -- -D warnings
@@ -35,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libpcap-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - run: cargo test --all-targets
 
   golden:
@@ -44,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libpcap-dev python3
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - run: make golden
 
   cargo-audit:
@@ -52,6 +59,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - run: cargo install cargo-audit --locked || true
       - run: cargo audit
