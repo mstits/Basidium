@@ -43,6 +43,15 @@ test:
 golden: $(TARGET)
 	python3 tests/golden/generate.py --verify --bin $(TARGET) --contract rust
 
+# Flag-precedence differential against the C v2.6.1 oracle.  The oracle
+# is built on demand from git history (the cutover deleted the C code):
+#   git worktree add /tmp/basidium-c e8090ec && make -C /tmp/basidium-c
+# Override C_ORACLE to point elsewhere.  Offline only (no -i anywhere).
+C_ORACLE ?= /tmp/basidium-c/basidium
+precedence: $(TARGET)
+	@test -x $(C_ORACLE) || { echo "C oracle not built: git worktree add /tmp/basidium-c e8090ec && make -C /tmp/basidium-c" >&2; exit 1; }
+	python3 tests/golden/precedence_diff.py --c-bin $(C_ORACLE) --rust-bin $(TARGET)
+
 # Full gate: format check, tests, clippy pedantic, build, golden contract.
 check-all: test golden
 	cargo fmt --check

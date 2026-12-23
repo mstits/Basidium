@@ -61,3 +61,16 @@ the regeneration commands.
 Adding or changing an amendment: edit `RUST_AMENDMENTS` in generate.py, cite
 the AUDIT finding id in the comment, and land it in the same commit as the
 Rust change that justifies it.  Retiring one (C catches up) removes the entry.
+
+## Flag-precedence differential (`make precedence`)
+
+`precedence_diff.py` extends this contract to the combinations the 44
+frozen cases do not cover: VLAN/QinQ/PFC/stealth stacking, duplicate
+flags, multi-error validation order, `--sweep` vs `--scenario`
+conflicts, burst timing, payload fills, and `--pcap-out` wire bytes
+under exotic stacking.  It runs both the C v2.6.1 oracle (rebuilt from
+git history: `git worktree add /tmp/basidium-c e8090ec && make -C
+/tmp/basidium-c`) and the Rust binary over 39 offline combinations and
+requires byte-identical output under the same normalization this
+harness freezes (exit codes compared under the documented H4
+amendment).  Every case is offline: no case passes `-i`.

@@ -87,7 +87,10 @@ real gap before libFuzzer ran: the replay reader honored an unbounded
 attacker-supplied `snaplen` (the C tool delegated this to libpcap's
 `pcap_check_header`, which clamps to `MAXIMUM_SNAPLEN`) — fixed with the
 same clamp.  The remaining half is nightly `cargo-fuzz` targets once the
-network allows the install; the smoke suite runs in CI today.
+network allows the install; the smoke suite runs in CI today.  The
+exotic flag-precedence combinations are verified by
+`tests/golden/precedence_diff.py` (39 combos byte-identical against
+the C v2.6.1 oracle, `make precedence`).
 
 Status 2026-12-23: `diff.c` ported (`src/json.rs` + `src/diff.rs`, zero
 unsafe). Gates green: 17/17 unit tests, clippy pedantic `-D warnings`, fmt;
