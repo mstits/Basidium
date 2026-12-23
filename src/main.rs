@@ -127,15 +127,10 @@ fn run(args: &[&str]) -> i32 {
         return 0;
     }
 
-    // --selftest runs C's built-in validation suite (basidium.c:663-664);
-    // the cargo suite covers the same checks until Phase 5 ports it.
+    // --selftest runs the built-in validation suite (basidium.c:663-664,
+    // flood.c:run_selftest): same 14 checks, byte-identical output.
     if deferred.self_test {
-        eprintln!(
-            "basidium (rust): --selftest is not migrated yet; the cargo test \
-suite covers the same checks (ROADMAP Phase 5). The C tool remains the \
-oracle."
-        );
-        return 1;
+        return basidium::selftest::run();
     }
 
     run_engine(&cfg, deferred.tui)
