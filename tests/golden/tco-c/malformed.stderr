@@ -1,0 +1,1 @@
+tco: tests/golden/tco-c/malformed.tco:1: expected: mode pps duration [nccl]

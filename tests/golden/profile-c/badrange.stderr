@@ -1,0 +1,2 @@
+profile 'badrange': pps=-5 out of range (0..2147483647)
+basidium: failed to load profile 'badrange' — check ~/.basidium/badrange.conf

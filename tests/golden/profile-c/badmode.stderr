@@ -1,0 +1,2 @@
+profile 'badmode': mode='bogus' is not a known mode
+basidium: failed to load profile 'badmode' — check ~/.basidium/badmode.conf

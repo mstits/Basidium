@@ -1,0 +1,1 @@
+tco: tests/golden/tco-c/longmode.tco:1: expected: mode pps duration [nccl]

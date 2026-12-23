@@ -1,0 +1,7 @@
+# ramp scenario
+
+mac   1000  30  nccl
+  # indented comment
+pfc   5000  60  nccl
+pfc  20000  60  nccl
+mac   1000  30  nccl

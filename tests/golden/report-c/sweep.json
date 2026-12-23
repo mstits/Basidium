@@ -1,0 +1,24 @@
+{
+  "generated": "2026-12-22T23:10:56Z",
+  "interface": "dry-run",
+  "mode": "arp",
+  "threads": 1,
+  "pps_target": 2000,
+  "packet_size": 60,
+  "duration_s": 3,
+  "total_packets": 3003,
+  "peak_pps": 2133,
+  "sweep": {
+    "start": 1000,
+    "end": 2000,
+    "step": 1000,
+    "hold_s": 1,
+    "steps": [
+      {"pps_target": 1000, "pps_achieved": 111},
+      {"pps_target": 2000, "pps_achieved": 2133}
+    ]
+  },
+  "scenario": null,
+  "nccl": null,
+  "nic_stats": null
+}

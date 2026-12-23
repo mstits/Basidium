@@ -1,0 +1,2 @@
+profile 'trailingjunk': pps='100abc' is not an integer
+basidium: failed to load profile 'trailingjunk' — check ~/.basidium/trailingjunk.conf

@@ -1,0 +1,23 @@
+[package]
+name = "basidium"
+version = "3.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Layer-2 fabric stress + NCCL correlation + reproducible-diff harness for lab qualification of GPU cluster fabrics (Rust implementation)"
+license = "MIT"
+authors = ["Matthew Stits <stits@stits.org>"]
+
+# Phase discipline (ROADMAP.md): unsafe_code stays deny() while the pure-logic
+# and packet-builder phases land.  Phase 3 (TX fast path) will switch to
+# allow(unsafe_code) in the specific shim modules only, each with a documented
+# invariant — never crate-wide.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
