@@ -237,6 +237,49 @@ struct Pacing {
     next_shot: Option<std::time::Instant>,
 }
 
+impl Pacing {
+    /// Advance the token bucket for one frame and return the wait until
+    /// this frame's absolute shot time (C's `clock_gettime` schedule:
+    /// frame k lands at start + k*period, so a late scheduler wakeup is
+    /// absorbed by the next shot instead of shifting every later frame).
+    /// `None` = send immediately.
+    fn pace_shot(
+        &mut self,
+        now: std::time::Instant,
+        period: std::time::Duration,
+    ) -> Option<std::time::Duration> {
+        match self.next_shot {
+            None => {
+                self.next_shot = Some(now + period);
+                None
+            }
+            Some(d) if d > now => {
+                self.next_shot = Some(d + period);
+                Some(d - now)
+            }
+            Some(d) => {
+                // Fell behind (stall or pause resume): skip missed shots in
+                // one arithmetic step.  The resumed schedule point is
+                // within one period of `now` by construction (skipped =
+                // behind/period + 1); on an absurd stall the u128->u64
+                // saturation fallback clamps to now + one period instead
+                // of overflowing the Instant.
+                // `period` is 1e9/pps with pps >= 1: at most 1e9 ns, so
+                // the u128->u64 narrowing cannot truncate.
+                let period_u = u128::from(u64::try_from(period.as_nanos()).unwrap_or(u64::MAX));
+                let behind = (now - d).as_nanos();
+                let skipped = 1 + behind / period_u;
+                let next = d + std::time::Duration::from_nanos(
+                    u64::try_from(skipped * period_u).unwrap_or(u64::MAX),
+                );
+                let shot = if next > now { now + period } else { next };
+                self.next_shot = Some(shot);
+                Some(shot.saturating_duration_since(now))
+            }
+        }
+    }
+}
+
 /// Transmits every built frame through libpcap with C's worker semantics.
 pub struct LiveSink {
     tx: LiveTx,
@@ -293,36 +336,11 @@ impl LiveSink {
     fn pace(&mut self) {
         let pps = self.rate.load(std::sync::atomic::Ordering::Relaxed);
         if self.burst_count == 0 && pps > 0 {
-            // Per-frame interval with one thread: 1e9 / pps ns.  Absolute
-            // deadlines (C's clock_gettime token bucket): frame k lands at
-            // start + k*period, so a late scheduler wakeup is absorbed by
-            // the next shot instead of shifting every later frame.
             let period = std::time::Duration::from_nanos(
                 1_000_000_000_u64 / u64::try_from(pps).unwrap_or(1),
             );
-            let now = std::time::Instant::now();
-            match self.state.next_shot {
-                None => self.state.next_shot = Some(now + period),
-                Some(d) if d > now => {
-                    std::thread::sleep(d - now);
-                    self.state.next_shot = Some(d + period);
-                }
-                Some(d) => {
-                    // Fell behind (stall or pause resume): skip missed
-                    // shots in one arithmetic step.  The resumed schedule
-                    // point is within one period of `now` by construction
-                    // (skipped = behind/period + 1); on an absurd stall the
-                    // u128->u64 saturation fallback clamps to now + one
-                    // period instead of overflowing the Instant.
-                    let period_ns = 1_000_000_000_u64 / u64::try_from(pps).unwrap_or(1);
-                    let behind = (now - d).as_nanos();
-                    let period_u = u128::from(period_ns);
-                    let skipped = 1 + behind / period_u;
-                    let next = d + std::time::Duration::from_nanos(
-                        u64::try_from(skipped * period_u).unwrap_or(u64::MAX),
-                    );
-                    self.state.next_shot = Some(if next > now { now + period } else { next });
-                }
+            if let Some(wait) = self.state.pace_shot(std::time::Instant::now(), period) {
+                std::thread::sleep(wait);
             }
         }
         // Burst mode (flood.c:855-861): after `burst_count` frames, pause.
@@ -361,6 +379,11 @@ impl FrameSink for LiveSink {
         }
         // C flood.c:749-752: workers hold in STANDBY until `is_started`,
         // then pause between frames while `is_paused` — both a 50 ms poll.
+        // Only a gate that actually fired resets the shot clock below; the
+        // first port reset it unconditionally, which reduced the token
+        // bucket to no pacing at all — every frame took the fresh-schedule
+        // branch and paced runs went out at wire speed.
+        let gated = !STARTED.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst);
         while !STARTED.load(Ordering::SeqCst) && !stop_requested() {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -370,9 +393,11 @@ impl FrameSink for LiveSink {
         if stop_requested() {
             return;
         }
-        // Standby/pause gaps must not turn into a catch-up burst: the shot
-        // clock restarts from now.
-        self.state.next_shot = None;
+        // A standby/pause gap must not turn into a catch-up burst: the
+        // schedule restarts from now.
+        if gated {
+            self.state.next_shot = None;
+        }
         self.state.since_adaptive += 1;
         self.pace();
         if self.tx.send(frame) {
@@ -562,10 +587,10 @@ pub fn run_replay(cfg: &Config) -> Result<crate::engine::EngineOutput, String> {
         {
             break;
         }
-        let rec = match rec {
-            Ok(r) => r,
-            Err(e) => return Err(e.to_string()),
-        };
+        // C's replay loop breaks on pcap_next_ex <= 0 (flood.c:993): a
+        // corrupt record ends the replay gracefully — what was read so far
+        // still counts and the run finishes normally.
+        let Ok(rec) = rec else { break };
         if cfg.pps > 0 {
             let us = 1_000_000_u64 / u64::try_from(cfg.pps).unwrap_or(1);
             ffi::sleep_ns(us.min(999_999) * 1_000);
@@ -648,31 +673,76 @@ pub fn run_replay(cfg: &Config) -> Result<crate::engine::EngineOutput, String> {
 
 #[cfg(test)]
 mod tests {
-    /// The catch-up branch of the token bucket: after a stall or pause,
-    /// missed shots are skipped in one arithmetic step and the resumed
-    /// schedule point lands within one period after `now` — no catch-up
-    /// burst, no overflow.
+    use super::Pacing;
+
+    fn pacing() -> Pacing {
+        Pacing {
+            since_adaptive: 0,
+            last_bcast: 0,
+            burst_local: 0,
+            inject_failures: 0,
+            warned: false,
+            next_shot: None,
+        }
+    }
+
+    /// Without a gate, the schedule must HOLD across frames: the second
+    /// frame waits out the remainder of the period instead of going out
+    /// immediately.  (The first port reset the schedule on every emit,
+    /// which disabled pacing entirely — paced runs went out at wire speed.)
     #[test]
-    fn pace_catchup_resumes_one_period_after_now() {
-        let now = std::time::Instant::now();
+    fn pace_holds_schedule_across_frames_without_gate() {
+        let mut p = pacing();
+        let period = std::time::Duration::from_millis(100);
+        let t0 = std::time::Instant::now();
+        assert_eq!(p.pace_shot(t0, period), None); // frame 1: immediate
+        let t1 = t0 + std::time::Duration::from_millis(10);
+        let wait = p.pace_shot(t1, period).expect("second frame must pace");
+        assert!(wait >= std::time::Duration::from_millis(80));
+        assert!(wait <= std::time::Duration::from_millis(91));
+    }
+
+    /// A gate (standby/pause) resets the schedule: the next frame is
+    /// immediate and the one after paces from there — no catch-up burst.
+    #[test]
+    fn pace_gate_reset_restarts_schedule_without_burst() {
+        let mut p = pacing();
+        let period = std::time::Duration::from_millis(100);
+        let t0 = std::time::Instant::now();
+        assert_eq!(p.pace_shot(t0, period), None);
+        let t1 = t0 + std::time::Duration::from_millis(500);
+        p.next_shot = None; // what emit() does when the gate fired
+        assert_eq!(p.pace_shot(t1, period), None);
+        let t2 = t1 + std::time::Duration::from_millis(10);
+        let wait = p.pace_shot(t2, period).expect("paced after gate");
+        assert!(wait >= std::time::Duration::from_millis(80));
+    }
+
+    /// Behind the schedule with no gate (scheduler stall): the resumed
+    /// shot is within one period of now — the bucket absorbs the jitter
+    /// instead of shifting every later frame, and never overflows.
+    #[test]
+    fn pace_catchup_when_behind_without_gate() {
+        let mut p = pacing();
+        let t0 = std::time::Instant::now();
         for period_ns in [1_000_000_000_u64, 1_000_000, 1_000, 1] {
             let period = std::time::Duration::from_nanos(period_ns);
+            p.next_shot = None;
+            assert_eq!(p.pace_shot(t0, period), None);
             for behind_ns in [0_u64, 2_500_000, 60_000_000_000, u64::MAX / 2] {
-                let d = now
+                let t1 = t0
                     .checked_sub(std::time::Duration::from_nanos(behind_ns))
                     .unwrap();
-                let behind = (now - d).as_nanos();
-                let period_u = u128::from(period_ns);
-                let skipped = 1 + behind / period_u;
-                let next = d + std::time::Duration::from_nanos(
-                    u64::try_from(skipped * period_u).unwrap_or(u64::MAX),
-                );
-                let next = if next > now { now + period } else { next };
-                // Within one period of now, and never in the past.
-                assert!(next >= now, "period {period_ns} behind {behind_ns}");
+                // Re-anchor: schedule from t1, then fall behind.
+                p.next_shot = None;
+                assert_eq!(p.pace_shot(t1, period), None);
+                let late = t1 + 3 * period + period / 2;
+                let wait = p
+                    .pace_shot(late, period)
+                    .expect("behind schedule still bounds");
                 assert!(
-                    next - now <= period,
-                    "period {period_ns} behind {behind_ns}"
+                    wait <= period,
+                    "period {period_ns} behind {behind_ns}: {wait:?}"
                 );
             }
         }

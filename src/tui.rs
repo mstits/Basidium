@@ -124,8 +124,11 @@ mod ffi {
 /// entry; restores both on drop (panic-safe via unwinding).
 struct Terminal {
     orig: TermiosBuf,
-    #[allow(dead_code)] // kept so `leave` is explicit about the pairing
-    raw_flags_cleared: bool,
+    /// The fcntl flags stdin had on entry: `F_SETFL` writes the shared open
+    /// file description, so leaving `O_NONBLOCK` set would leave the
+    /// calling shell's stdin non-blocking after the TUI exits (C's tui.c
+    /// restored both).
+    orig_flags: i32,
 }
 
 impl Terminal {
@@ -168,7 +171,7 @@ impl Terminal {
             let _ = ffi::fcntl(0, ffi::F_SETFL, flags | ffi::O_NONBLOCK);
             Ok(Terminal {
                 orig,
-                raw_flags_cleared: true,
+                orig_flags: flags,
             })
         }
     }
@@ -194,9 +197,13 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        // SAFETY: restoring the exact struct tcgetattr returned.
+        // SAFETY: restoring exactly what enter() read — termios and the
+        // fcntl flags (panic-safe via unwinding).
         unsafe {
             ffi::tcsetattr(0, ffi::TCSANOW, std::ptr::addr_of!(self.orig));
+            if self.orig_flags >= 0 {
+                let _ = ffi::fcntl(0, ffi::F_SETFL, self.orig_flags);
+            }
         }
     }
 }
