@@ -487,6 +487,87 @@ pub struct EngineDeps<'a> {
     /// dead interface keeps the total at 0 and a `-c` budget never fills —
     /// exactly like C's warn-and-return worker.  `None` offline.
     pub sent_counter: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// TUI mode: the shared live-mutation cell (C's global `conf` mutated
+    /// by the TUI loop while workers read it per frame).  `None` offline.
+    pub tui_cell: Option<&'a std::sync::Mutex<TuiLive>>,
+}
+
+/// Live TUI mutations (C's shared `conf` between the TUI loop and the
+/// workers).  The TUI thread writes; `run_plain`/`run_step_inner` read per
+/// tick, so keys and the engine share the same last-writer-wins semantics
+/// C gets from globals.  NCCL keys are requests: the TUI sets `*_req`, the
+/// engine drives its `NcclRunner` and answers through the `*_ack` fields.
+#[derive(Debug, Clone, Default)]
+// C-parity: this mirrors C's flat `conf`/nccl globals the TUI reads and
+// writes; a nested grouping would be a different shape than the port.
+#[allow(clippy::struct_field_names)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct TuiLive {
+    pub pps: i32,
+    pub stealth: i32,
+    pub stealth_oui: [u8; 3],
+    pub vlan_id: i32,
+    pub nccl_launch_req: bool,
+    pub nccl_baseline_req: bool,
+    /// Set by the engine after acting on a launch request.
+    pub nccl_launch_ack: Option<bool>,
+    /// Set by the engine after acting on a baseline request.
+    pub nccl_baseline_ack: bool,
+    /// True while the launched NCCL run has not finished yet.
+    pub nccl_running: bool,
+    pub nccl_last_busbw: Option<f64>,
+    pub nccl_baseline: f64,
+    // Sweep/scenario step display (C: the TUI reads the TCO thread's
+    // globals).  The orchestrator sets index/total at step entry,
+    // `run_step_inner` sets mode/pps and counts the hold down per tick.
+    pub sweep_step: i32,
+    pub sweep_total: i32,
+    pub step_mode: String,
+    pub step_remaining_s: i64,
+}
+
+/// Apply the TUI cell to a per-tick config shadow and service NCCL keys
+/// (C: the TUI calls `nccl_launch`/`nccl_set_baseline` on the shared
+/// global; here the single-threaded runner is owned by the engine).
+fn apply_tui_cell<R: NcclRunner + ?Sized>(
+    cell: Option<&std::sync::Mutex<TuiLive>>,
+    cfg: &mut Config,
+    mut nccl: Option<&mut R>,
+) {
+    let Some(cell) = cell else {
+        return;
+    };
+    let mut t = cell
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cfg.pps = t.pps;
+    cfg.stealth = t.stealth;
+    cfg.stealth_oui = t.stealth_oui;
+    cfg.vlan_id = t.vlan_id;
+    // C: the TUI calls nccl_launch/nccl_set_baseline on the shared global;
+    // here the runner is engine-owned, so requests round-trip via the cell.
+    if t.nccl_launch_req {
+        t.nccl_launch_req = false;
+        if let Some(n) = nccl.as_mut() {
+            let ok = n.start();
+            t.nccl_running = ok;
+            t.nccl_launch_ack = Some(ok);
+        }
+    }
+    if t.nccl_baseline_req {
+        t.nccl_baseline_req = false;
+        if let Some(n) = nccl.as_mut() {
+            n.set_baseline_from_last();
+            t.nccl_baseline_ack = true;
+        }
+    }
+    if let Some(n) = nccl.as_mut() {
+        if let Some(done) = n.poll() {
+            t.nccl_running = false;
+            t.nccl_last_busbw = done.last().map(|r| r.bus_bw);
+        }
+        t.nccl_baseline = n.baseline();
+    }
 }
 
 /// Cross-thread event queue for the live layer (C's `log_event` appends from
@@ -542,6 +623,8 @@ impl EngineDeps<'_> {
         if let Some(counter) = self.sent_counter.as_ref() {
             tx.total_sent = counter.load(std::sync::atomic::Ordering::SeqCst);
         }
+        // Publish for the TUI dashboard (C's shared total_sent global).
+        crate::live::publish_total(tx.total_sent);
     }
 }
 
@@ -713,8 +796,12 @@ fn run_plain(
         if !main_loop_continues(cfg, deps, tx) {
             break;
         }
-        let delta = tx.tick(cfg.pps);
-        deps.emit_frames_tick(cfg, delta, tx);
+        // TUI mode: apply the shared cell to a per-tick shadow (C's
+        // workers read conf per frame; keys mutate it concurrently).
+        let mut shadow = cfg.clone();
+        apply_tui_cell(deps.tui_cell, &mut shadow, deps.nccl.as_deref_mut());
+        let delta = tx.tick(shadow.pps);
+        deps.emit_frames_tick(&shadow, delta, tx);
         // Live runs report the real per-tick sends (0 when the interface
         // is dead), not the pacer's ideal.
         let shown = tx.total_sent - last_total;
@@ -829,6 +916,9 @@ struct StepRow {
 /// launch, NIC snapshot, hold, NIC delta, NCCL wait, baseline, and the
 /// degradation gate.  Returns the row plus whether the gate fired.
 #[allow(clippy::too_many_arguments)]
+// C-parity: this is C's flood.c:1048-1130 step body as one unit; splitting
+// it would break the line-for-line trace against the oracle.
+#[allow(clippy::too_many_lines)]
 fn run_step_inner(
     cfg: &Config,
     deps: &mut EngineDeps,
@@ -873,11 +963,31 @@ fn run_step_inner(
     // Hold at this PPS level — the measurement window (flood.c:1067-1073,
     // tco.c:157-162).  Sends and status lines interleave per tick; the
     // status lines stop once C's main loop would have broken out.
+    //
+    // TUI mode: publish the step rate into the shared cell, then read the
+    // rate (and OUI/VLAN keys) back per tick — C mutates one global
+    // `conf.pps` from both the sweep thread and the TUI, last writer wins.
+    if let Some(cell) = deps.tui_cell {
+        let mut t = cell
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        t.pps = pps;
+        t.step_mode = cfg.mode.to_string();
+        t.step_remaining_s = i64::from(hold_s);
+    }
     let sent_start = tx.total_sent;
     let mut last_total = sent_start;
     for _ in 0..hold_s.max(0) {
-        let delta = tx.tick(pps);
-        deps.emit_frames_tick(cfg, delta, tx);
+        let mut shadow = cfg.clone();
+        shadow.pps = pps; // the step rate, then the TUI cell may override
+        apply_tui_cell(deps.tui_cell, &mut shadow, deps.nccl.as_deref_mut());
+        if let Some(cell) = deps.tui_cell {
+            cell.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .step_remaining_s -= 1;
+        }
+        let delta = tx.tick(shadow.pps);
+        deps.emit_frames_tick(&shadow, delta, tx);
         let shown = tx.total_sent - last_total;
         last_total = tx.total_sent;
         if shown > state.peak_pps {
@@ -990,6 +1100,13 @@ fn run_sweep(
     while pps <= cfg.sweep_end && !degraded && step < MAX_SWEEP_STEPS {
         state.current_mode = cfg.mode;
         state.current_pps = pps;
+        if let Some(cell) = deps.tui_cell {
+            let mut t = cell
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            t.sweep_step = step + 1;
+            t.sweep_total = total_planned;
+        }
 
         let (row, step_degraded) = run_step_inner(
             cfg,
@@ -1107,6 +1224,14 @@ fn run_tco(
                 step.duration_s
             ),
         );
+
+        if let Some(cell) = deps.tui_cell {
+            let mut t = cell
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            t.sweep_step = i32::try_from(i).unwrap_or(i32::MAX) + 1;
+            t.sweep_total = i32::try_from(planned).unwrap_or(i32::MAX);
+        }
 
         let (row, step_degraded) = run_step_inner(
             cfg,
@@ -1395,6 +1520,7 @@ mod tests {
             probe: 0,
             live_stop: false,
             sent_counter: None,
+            tui_cell: None,
         }
     }
 

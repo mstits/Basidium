@@ -43,6 +43,7 @@ use basidium::modes;
 use basidium::profiles;
 use basidium::report;
 use basidium::tco;
+use basidium::tui;
 
 /// C limits (flood.h).
 const MAX_THREADS: i32 = 16;
@@ -134,7 +135,11 @@ fn run(args: &[&str]) -> i32 {
         return basidium::selftest::run();
     }
 
-    run_engine(&cfg, deferred.tui)
+    let cfg = Config {
+        tui: i32::from(deferred.tui),
+        ..cfg
+    };
+    run_engine(&cfg)
 }
 
 /// Deferred print-and-exit actions (basidium.c:416-423, 663-664).
@@ -948,15 +953,7 @@ fn usage_and_exit(code: i32) -> ! {
 // Engine dispatch (basidium.c:663-910)
 // ---------------------------------------------------------------------------
 
-fn run_engine(cfg: &Config, tui: bool) -> i32 {
-    if tui {
-        eprintln!(
-            "basidium (rust): --tui is not migrated yet (Phase 4: ANSI TUI, \
-no ncurses). The C tool remains the oracle."
-        );
-        return 1;
-    }
-
+fn run_engine(cfg: &Config) -> i32 {
     let mut cfg = cfg.clone();
 
     // Dry-run (basidium.c:674-682): one thread; the interface defaults to
@@ -1067,6 +1064,78 @@ no ncurses). The C tool remains the oracle."
         };
     }
 
+    if cfg.tui != 0 {
+        return run_tui_mode(&cfg, is_live, seed, probe);
+    }
+
+    // CLI live runs begin injecting immediately; the TUI path gates on
+    // the standby latch until the user starts the session (C: the CLI
+    // main loop never waits on is_started — that is TUI-only).
+    if is_live {
+        live::mark_started();
+    }
+    let mut out = run_engine_inner(&cfg, is_live, seed, probe, None);
+
+    // Stop the sniffer and fold its events into the run's (C joins the
+    // sniffer thread after the main loop, basidium.c:868-871).
+    if is_live {
+        live::STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        engine::drain_global_events(&mut out.events);
+    }
+
+    // Exit 2 when fail-open was detected (basidium.c:898-900) — checked
+    // before the degradation exit so both contract codes survive.
+    let failopen_exit = is_live && cfg.detect_failopen != 0 && live::fail_open_detected();
+    finish_run(&cfg, &out, failopen_exit)
+}
+
+/// `--tui` (basidium.c:793-820): the interactive dashboard.  The engine
+/// runs on a worker thread; the TUI owns the shared `TuiLive` cell and
+/// holds the standby gate until the user starts the session, then folds
+/// the engine result through the normal tail.
+fn run_tui_mode(cfg: &Config, is_live: bool, seed: u64, probe: u16) -> i32 {
+    // Documented divergence: --pcap-replay under the TUI is refused —
+    // replay pacing would fight the dashboard's status loop (C's replay
+    // thread ignores the TUI's pause/standby gates).
+    if !cfg.pcap_replay_file.is_empty() {
+        eprintln!("Error: --pcap-replay with --tui is not supported");
+        return 1;
+    }
+
+    let cell = std::sync::Arc::new(std::sync::Mutex::new(engine::TuiLive {
+        pps: cfg.pps,
+        stealth: cfg.stealth,
+        stealth_oui: cfg.stealth_oui,
+        vlan_id: cfg.vlan_id,
+        ..engine::TuiLive::default()
+    }));
+    let eng_cell = std::sync::Arc::clone(&cell);
+    let eng_cfg = cfg.clone();
+    let handle = std::thread::spawn(move || {
+        run_engine_inner(&eng_cfg, is_live, seed, probe, Some(&eng_cell))
+    });
+
+    let mut out = tui::run(cfg, cell, handle);
+
+    // C's tail after the TUI loop: stop the sniffer, fold its events in.
+    live::STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    engine::drain_global_events(&mut out.events);
+
+    let failopen_exit = is_live && cfg.detect_failopen != 0 && live::fail_open_detected();
+    finish_run(cfg, &out, failopen_exit)
+}
+
+/// The engine run body shared by the CLI and TUI paths: clock, sink,
+/// counter, deps, `run_offline`.
+fn run_engine_inner(
+    cfg: &Config,
+    is_live: bool,
+    seed: u64,
+    probe: u16,
+    tui_cell: Option<&std::sync::Mutex<engine::TuiLive>>,
+) -> engine::EngineOutput {
     let mut clock: Box<dyn engine::Clock> = if is_live {
         Box::new(engine::WallClock::new())
     } else {
@@ -1090,7 +1159,7 @@ no ncurses). The C tool remains the oracle."
         Option<Box<dyn engine::FrameSink>>,
         Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     ) = if is_live {
-        match live::LiveSink::open(&cfg) {
+        match live::LiveSink::open(cfg) {
             Ok(ls) => {
                 let c = ls.counter();
                 (Some(Box::new(ls)), Some(c))
@@ -1108,7 +1177,7 @@ no ncurses). The C tool remains the oracle."
             Err(e) => {
                 eprintln!("Cannot open pcap output: {}", cfg.pcap_out_file);
                 eprintln!("basidium: {e}");
-                return 1;
+                errx(1, "pcap output open failed");
             }
         }
     } else {
@@ -1138,22 +1207,10 @@ no ncurses). The C tool remains the oracle."
         probe,
         live_stop: is_live,
         sent_counter: counter,
+        tui_cell,
     };
 
-    let mut out = engine::run_offline(&cfg, &mut deps);
-
-    // Stop the sniffer and fold its events into the run's (C joins the
-    // sniffer thread after the main loop, basidium.c:868-871).
-    if is_live {
-        live::STOP.store(true, std::sync::atomic::Ordering::SeqCst);
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        engine::drain_global_events(&mut out.events);
-    }
-
-    // Exit 2 when fail-open was detected (basidium.c:898-900) — checked
-    // before the degradation exit so both contract codes survive.
-    let failopen_exit = is_live && cfg.detect_failopen != 0 && live::fail_open_detected();
-    finish_run(&cfg, &out, failopen_exit)
+    engine::run_offline(cfg, &mut deps)
 }
 
 /// The shared run tail (basidium.c:858-894): stdout, `-l` events, session

@@ -47,6 +47,53 @@ pub static STOP: AtomicBool = AtomicBool::new(false);
 /// C `bcast_rx`: broadcast frames counted by the sniffer (adaptive input).
 static BCAST_RX: AtomicU64 = AtomicU64::new(0);
 
+/// C `is_started` (basidium.c): the TUI's standby gate — workers hold
+/// until the user starts the session.  CLI runs set it immediately.
+pub static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// C `is_paused`: the TUI's space key — workers hold between frames.
+pub static PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Clear the TUI session latches (the `is_started` gate and the pause)
+/// for a fresh run — CLI live runs call the started setter instead.
+pub fn reset_session_state() {
+    STARTED.store(false, Ordering::SeqCst);
+    PAUSED.store(false, Ordering::SeqCst);
+}
+
+/// CLI live runs: begin injecting immediately (C's CLI loop never gates
+/// on `is_started` — that is TUI-only).
+pub fn mark_started() {
+    STARTED.store(true, Ordering::SeqCst);
+}
+
+/// Is the session paused from the TUI?
+#[must_use]
+pub fn paused() -> bool {
+    PAUSED.load(Ordering::SeqCst)
+}
+
+/// Total frames the sniffer has seen (the TUI's `Bcast RX` row).
+#[must_use]
+pub fn bcast_rx() -> u64 {
+    BCAST_RX.load(Ordering::SeqCst)
+}
+
+/// The engine's `total_sent`, published per tick for the TUI (C's workers
+/// and main loop share the `total_sent` global directly).
+static PUBLISHED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// Publish the engine's running total (called by the engine per tick).
+pub fn publish_total(n: u64) {
+    PUBLISHED_TOTAL.store(n, Ordering::SeqCst);
+}
+
+/// The published total for dashboard display.
+#[must_use]
+pub fn sent_total() -> u64 {
+    PUBLISHED_TOTAL.load(Ordering::SeqCst)
+}
+
 /// C `fail_open_detected`.
 static FAIL_OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -265,6 +312,17 @@ impl FrameSink for LiveSink {
     /// after `MAX_INJECT_FAILURES` consecutive failures stop the run the
     /// way C's worker exits (flood.c:846-858).
     fn emit(&mut self, frame: &[u8]) {
+        if stop_requested() {
+            return;
+        }
+        // C flood.c:749-752: workers hold in STANDBY until `is_started`,
+        // then pause between frames while `is_paused` — both a 50 ms poll.
+        while !STARTED.load(Ordering::SeqCst) && !stop_requested() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        while PAUSED.load(Ordering::SeqCst) && !stop_requested() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         if stop_requested() {
             return;
         }
