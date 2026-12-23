@@ -1,0 +1,552 @@
+{
+  "tool_version": "{\"version\": \"2.6.1\"}",
+  "seed": "42",
+  "notes": "C binary is the oracle; wire fixtures are byte-exact, report fixtures structural (volatile keys masked).",
+  "cases": [
+    {
+      "id": "pcap-mac",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "64",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "39e9ab08834c20e6ce3647f8488adc905915f528c30f28541289546e2b8c34e9"
+    },
+    {
+      "id": "pcap-mac-jumbo",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "8",
+        "-J",
+        "9216",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "e90da36c2799f17aed3e9d528fdb7aa233590217cee408ea392b2b1db5b1d53f"
+    },
+    {
+      "id": "pcap-mac-vlan",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "16",
+        "-V",
+        "100",
+        "--vlan-pcp",
+        "5",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "83280a0aa0f20557c69fc063caf0c7b43caa8dc24c9f51caeed6b0f2a8f5d513"
+    },
+    {
+      "id": "pcap-mac-qinq",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "16",
+        "-V",
+        "100",
+        "--qinq",
+        "200",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "4599e3341a06b718c3e7a3643e808628578bc3f84f2b97332ccfefe432adc0a1"
+    },
+    {
+      "id": "pcap-mac-qinq-jumbo-guard",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "1",
+        "-J",
+        "9216",
+        "-V",
+        "100",
+        "--qinq",
+        "200",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "2185a257fd61b1bde1072437c7d1c224ca5da3c107dd2c6b9e4957c81d7d954a"
+    },
+    {
+      "id": "pcap-mac-payload-dead",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "8",
+        "--payload",
+        "dead",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "4a73c76376bdc26ee822051908c65db6c5c9b26437880de4a11bda6e12ed1b3e"
+    },
+    {
+      "id": "pcap-mac-payload-incr",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "8",
+        "--payload",
+        "incr",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "5cce98601c1cc84866afc1f121aaba6f0f95f6e3f6a78d4d0bd5a72ad4f49922"
+    },
+    {
+      "id": "pcap-mac-stealth",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "16",
+        "-S",
+        "00:11:22",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "daea227fd22f0470b61c388341e1f4d6d341a31ee9eb04dd56c576ae863f2533"
+    },
+    {
+      "id": "pcap-mac-targets",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "mac",
+        "-n",
+        "16",
+        "-T",
+        "10.0.0.0/24",
+        "-T",
+        "192.168.1.0/28",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "751bb22ef61e2ff002a1f0cba2b7c2b50e99ab31f61c89069fd8b6f257f49d9f"
+    },
+    {
+      "id": "pcap-arp",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "arp",
+        "-n",
+        "32",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "1d834786bca40d3b5ef133dbebfbce20cc51deb1798a9a0cbe3a3565a1dbb774"
+    },
+    {
+      "id": "pcap-dhcp",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "dhcp",
+        "-n",
+        "16",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "32654db26d6261b6e40957d3306fb62e393afdd5e43c80813fb3a34b06497862"
+    },
+    {
+      "id": "pcap-dhcp-random-chaddr",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "dhcp",
+        "-n",
+        "16",
+        "-R",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "177ea0b211aa3558ae3add946a7b77d5932f7f1513e4a93d596d059b489972a4"
+    },
+    {
+      "id": "pcap-pfc",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "pfc",
+        "-n",
+        "8",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "5abbb3abb4e4ebcf2af2b100763b01afb8ae0453fe12d581346a691699b2c3a1"
+    },
+    {
+      "id": "pcap-pfc-p5",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "pfc",
+        "-n",
+        "8",
+        "--pfc-priority",
+        "5",
+        "--pfc-quanta",
+        "123",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "4472a7d6a1bfeb99a87ca3d6b650f669ae895c3875ae1ca1d6733119e2b779a7"
+    },
+    {
+      "id": "pcap-nd",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "nd",
+        "-n",
+        "16",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "f0d4f6422d8e3fc9510b9d9761db8cca83cf6518e9cfd42b52b28e29f86d0315"
+    },
+    {
+      "id": "pcap-lldp",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "lldp",
+        "-n",
+        "16",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "41e037dca89511367f068a4b6554b2f08ec0f5d819f606542926f498b4a3248c"
+    },
+    {
+      "id": "pcap-stp",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "stp",
+        "-n",
+        "16",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "fced0b802663a342df373c181712a1a0d6830aa43b1603b353bbd730bdd01800"
+    },
+    {
+      "id": "pcap-igmp",
+      "kind": "frames",
+      "argv": [
+        "-M",
+        "igmp",
+        "-n",
+        "16",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "frames_sha256": "1e974a5cb77c016301983fc32b7c374c0959d939f3ad26f378e8dd0baac79d64"
+    },
+    {
+      "id": "report-scenario",
+      "kind": "report",
+      "argv": [
+        "--dry-run",
+        "-M",
+        "arp",
+        "-n",
+        "2048",
+        "--scenario",
+        "examples/ci-smoke.tco",
+        "--seed",
+        "1"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "json_sha256": "5cecfe4eb719f8d11859c9a6795b8f5625da03d26cf899c29b8c38ab4911bb83",
+      "csv_sha256": "658b73ddbaa8397e29f789e594431c07e9e1e6560abdd61ec4dcd0b62a3c9e24"
+    },
+    {
+      "id": "report-sweep",
+      "kind": "report",
+      "argv": [
+        "--dry-run",
+        "-M",
+        "arp",
+        "--sweep",
+        "1000:2000:1000:1",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "json_sha256": "142789f5b099b9a0455ef9f6c84eb7b35645b192922812576b2ac1deaf10d226",
+      "csv_sha256": "457e341b952eb29f63622410366774dab86406175504854f7ecbbcfbf299e75e"
+    },
+    {
+      "id": "exit-version",
+      "kind": "exit",
+      "argv": [
+        "--version"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-help",
+      "kind": "exit",
+      "argv": [
+        "--help"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-list-modes",
+      "kind": "exit",
+      "argv": [
+        "--list-modes"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-print-config-seeded",
+      "kind": "exit",
+      "argv": [
+        "--print-config",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-validate-good",
+      "kind": "exit",
+      "argv": [
+        "--validate",
+        "examples/ci-smoke.tco"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-validate-bad",
+      "kind": "exit",
+      "argv": [
+        "--validate",
+        "{tmp_bad_tco}"
+      ],
+      "expect_exit": 1,
+      "exit": 1
+    },
+    {
+      "id": "exit-unknown-flag",
+      "kind": "exit",
+      "argv": [
+        "--definitely-not-a-flag"
+      ],
+      "expect_exit": 2,
+      "exit": 2
+    },
+    {
+      "id": "exit-missing-interface",
+      "kind": "exit",
+      "argv": [
+        "-M",
+        "arp"
+      ],
+      "expect_exit": 2,
+      "exit": 2
+    },
+    {
+      "id": "exit-seed-non-numeric",
+      "kind": "exit",
+      "argv": [
+        "--seed",
+        "abc"
+      ],
+      "expect_exit": 1,
+      "exit": 1
+    },
+    {
+      "id": "exit-diff-identical",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/d-old.json",
+        "{diff_dir}/d-old.json"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-diff-within-threshold",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/d-old.json",
+        "{diff_dir}/d-new-good.json"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-diff-busbw-breach",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/d-old.json",
+        "{diff_dir}/d-new-bad.json"
+      ],
+      "expect_exit": 2,
+      "exit": 2
+    },
+    {
+      "id": "exit-diff-pps-breach",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/d-old.json",
+        "{diff_dir}/d-pps-bad.json"
+      ],
+      "expect_exit": 2,
+      "exit": 2
+    },
+    {
+      "id": "exit-diff-scenario-breach",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/d-old.json",
+        "{diff_dir}/d-scenario.json"
+      ],
+      "expect_exit": 2,
+      "exit": 2
+    },
+    {
+      "id": "exit-diff-stricter-threshold-ok",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/d-old.json",
+        "{diff_dir}/d-new-bad.json",
+        "--diff-threshold-busbw",
+        "-60"
+      ],
+      "expect_exit": 0,
+      "exit": 0
+    },
+    {
+      "id": "exit-diff-missing-file",
+      "kind": "exit",
+      "argv": [
+        "--diff",
+        "{diff_dir}/no-such.json",
+        "{diff_dir}/d-old.json"
+      ],
+      "expect_exit": 1,
+      "exit": 1
+    },
+    {
+      "id": "exit-diff-no-args",
+      "kind": "exit",
+      "argv": [
+        "--diff"
+      ],
+      "expect_exit": 1,
+      "exit": 1
+    },
+    {
+      "id": "stdout-version-json",
+      "kind": "stdout",
+      "argv": [
+        "--version",
+        "--json"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "stdout_sha256": "cff4272f86b59ab9ea8717dfbdffe7a4c28b48670ce16ebb6f19e166a4a6c214"
+    },
+    {
+      "id": "stdout-list-modes",
+      "kind": "stdout",
+      "argv": [
+        "--list-modes"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "stdout_sha256": "824d3ccacdbe14453d21a014780fb334a269c073d36a543bf2582efd02db1198"
+    },
+    {
+      "id": "stdout-print-config",
+      "kind": "stdout",
+      "argv": [
+        "--print-config",
+        "--seed",
+        "42"
+      ],
+      "expect_exit": 0,
+      "exit": 0,
+      "stdout_sha256": "8f97b0fae1fcf5644e5053f3a07c22de1102de90bd61f245a05a1f325b280fcf"
+    }
+  ]
+}

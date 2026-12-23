@@ -1,0 +1,4 @@
+{"scenario": {"steps": [
+  {"mode": "mac", "pps_target": 1000, "pps_achieved": 1000, "nccl_busbw": 100.0},
+  {"mode": "pfc", "pps_target": 5000, "pps_achieved": 4500, "nccl_busbw": 70.0}
+]}}

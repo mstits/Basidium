@@ -11,6 +11,9 @@ basidium-*.json
 # Profiles (user-local, not committed)
 .basidium/
 
+# Rust build output
+/target/
+
 # Editor artifacts
 *.swp
 *.swo

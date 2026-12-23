@@ -1,0 +1,46 @@
+# Basidium CI — both toolchains until the Rust cutover (ROADMAP.md).
+# Rust lanes grow with the migration phases; fuzz-smoke activates in Phase 1
+# (cargo-fuzz targets land with the parsers), perf-smoke in Phase 3 (the
+# TX fast-path benchmark lands with the engine).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust-fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+
+  rust-clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy --all-targets -- -D warnings
+
+  rust-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --all-targets
+
+  c-suite:
+    # The C oracle's own gates keep running until Phase 5 cutover.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libpcap-dev
+      - run: make
+      - run: make check
+      - run: bash tests/run-all.sh
+      - run: python3 tests/golden/generate.py --verify

@@ -83,9 +83,24 @@ uninstall:
 	rm -rf $(DESTDIR)$(PREFIX)/share/basidium
 	rm -f $(DESTDIR)$(PREFIX)/share/bash-completion/completions/basidium
 
+# Golden-fixture contract check (offline; see tests/golden/README.md).
+# The C binary is the oracle; the Rust build is verified with:
+#   python3 tests/golden/generate.py --verify --bin target/release/basidium
+golden: $(TARGET)
+	python3 tests/golden/generate.py --verify
+
+# Rust migration gate: format check, unit tests, clippy pedantic, build.
+# CI (Phase 0) runs the same set; this is the local fast path.
+rust-check:
+	cargo fmt --check
+	cargo test
+	cargo clippy --all-targets -- -D warnings
+	cargo build
+
 clean:
 	rm -f $(TARGET)
 	rm -rf $(TARGET).dSYM
 	rm -f basidium-*.json *.pcap
+	rm -rf target
 
-.PHONY: all selftest check test debug asan tsan clean install uninstall
+.PHONY: all selftest check test debug asan tsan golden rust-check clean install uninstall

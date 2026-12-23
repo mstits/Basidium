@@ -1,0 +1,1 @@
+tco: tests/golden/tco-c/neg-pps.tco:1: pps must be >= 0

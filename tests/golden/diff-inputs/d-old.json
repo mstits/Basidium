@@ -1,0 +1,4 @@
+{"sweep": {"steps": [
+  {"pps_target": 1000, "pps_achieved": 1000, "nccl_busbw": 100.0},
+  {"pps_target": 5000, "pps_achieved": 5000, "nccl_busbw": 95.0}
+]}}

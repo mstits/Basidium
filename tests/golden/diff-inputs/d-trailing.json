@@ -1,0 +1,10 @@
+{
+  "mode": "mac",
+  "sweep": {"start": 1000, "end": 2000, "step": 1000, "hold_s": 10, "steps": [
+    {"pps_target": 1000, "pps_achieved": 990,  "nccl_busbw": 100.0, "nic_delta": {"tx_packets": 9900,  "tx_bytes": 6, "tx_dropped": 0, "tx_errors": 0}},
+    {"pps_target": 2000, "pps_achieved": 1980, "nccl_busbw": 95.0,  "nic_delta": {"tx_packets": 19800, "tx_bytes": 6, "tx_dropped": 0, "tx_errors": 0}}
+  ]},
+  "scenario": null,
+  "nccl": {"binary": "/x", "last_busbw_gbps": 95.0, "last_algbw_gbps": 47.5, "runs": 2},
+  "nic_stats": {"tx_packets": 100, "tx_bytes": 6400, "tx_dropped": 0, "tx_errors": 0}
+}

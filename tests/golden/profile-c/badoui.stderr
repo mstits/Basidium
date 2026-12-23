@@ -1,0 +1,2 @@
+profile 'badoui': stealth_oui='gg:hh:ii' must be xx:xx:xx hex
+basidium: failed to load profile 'badoui' — check ~/.basidium/badoui.conf
