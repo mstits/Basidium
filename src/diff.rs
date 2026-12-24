@@ -1,5 +1,5 @@
 //! Port of diff.c — compare two Basidium JSON reports for regression
-//! detection.  Exit contract: 0 clean, 1 malformed input, 2 regression.
+//! detection.  Exit contract: 0 clean, 1 invalid comparison, 2 regression.
 //!
 //! Differences from C (documented AUDIT.md fixes, not drift):
 //! - Real JSON parser ([`crate::json`]) instead of substring scanning:
@@ -38,17 +38,34 @@ pub struct Parsed {
 /// `scenario` is null beside a live `sweep`).
 ///
 /// # Errors
-/// When the report carries neither a sweep nor a scenario steps array, or
-/// carries more steps than [`MAX_STEPS`].
+/// When the sweep or scenario is missing, incomplete, malformed, or
+/// contains more than [`MAX_STEPS`] steps.
 pub fn parse_report(root: &Value) -> Result<Parsed, String> {
     let found = steps_of(root, "sweep").or_else(|| steps_of(root, "scenario"));
-    let (arr, which) =
+    let (container, arr, which) =
         found.ok_or_else(|| "diff: report has neither sweep nor scenario steps".to_string())?;
     if arr.len() > MAX_STEPS {
         return Err(format!(
             "diff: report has {} steps; more than MAX_STEPS={MAX_STEPS} is refused, not truncated (AUDIT H8)",
             arr.len()
         ));
+    }
+    if arr.is_empty() {
+        return Err(format!("diff: {which} has no steps"));
+    }
+    match container.get("halted_early") {
+        None | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => return Err(format!("diff: {which} halted early")),
+        Some(_) => return Err(format!("diff: invalid {which} halted_early flag")),
+    }
+    if let Some(planned) = container.get("steps_planned") {
+        // MAX_STEPS bounds the count, so it is exact in the JSON number format.
+        let count = u32::try_from(arr.len()).map_err(|_| "diff: step count overflow")?;
+        if planned != &Value::Number(f64::from(count)) {
+            return Err(format!(
+                "diff: {which} steps_planned does not match {count} steps"
+            ));
+        }
     }
     let mut steps = Vec::with_capacity(arr.len());
     for (i, v) in arr.iter().enumerate() {
@@ -57,10 +74,13 @@ pub fn parse_report(root: &Value) -> Result<Parsed, String> {
     Ok(Parsed { which, steps })
 }
 
-fn steps_of<'a>(root: &'a Value, key: &'static str) -> Option<(&'a [Value], &'static str)> {
+fn steps_of<'a>(
+    root: &'a Value,
+    key: &'static str,
+) -> Option<(&'a Value, &'a [Value], &'static str)> {
     let container = root.get(key)?;
     let arr = container.get("steps")?.as_array()?;
-    Some((arr, key))
+    Some((container, arr, key))
 }
 
 fn step_from(v: &Value) -> Result<Step, String> {
@@ -105,8 +125,7 @@ fn pad_left_bytes(s: &str, w: usize) -> String {
 /// Returns the process exit code: 0 clean, 2 regression.
 ///
 /// # Errors
-/// Only I/O failures on the output stream; parse-level problems are
-/// rejected earlier by [`parse_report`].
+/// Unequal step counts or an output error. The CLI maps both to exit 1.
 pub fn diff_reports(
     old: &Parsed,
     new: &Parsed,
@@ -120,6 +139,13 @@ pub fn diff_reports(
             .map_err(|e| format!("diff: write failed: {e}"))
     };
 
+    let n = old.steps.len();
+    if n != new.steps.len() {
+        return Err(format!(
+            "diff: step counts differ (old {n}, new {})",
+            new.steps.len()
+        ));
+    }
     if old.which != new.which {
         w(
             out,
@@ -129,18 +155,6 @@ pub fn diff_reports(
             ),
         )?;
     }
-    let n = old.steps.len().min(new.steps.len());
-    if old.steps.len() != new.steps.len() {
-        w(
-            out,
-            format!(
-                "note: step counts differ ({} vs {}) — comparing first {n}",
-                old.steps.len(),
-                new.steps.len()
-            ),
-        )?;
-    }
-
     w(
         out,
         format!(
@@ -336,6 +350,33 @@ mod tests {
             {"pps_target":1000,"pps_achieved":1000,"nccl_busbw":100.0},
             {"pps_target":5000,"pps_achieved":4995,"nccl_busbw":94.5}]}}"#;
         assert_eq!(run(OLD, good, -10.0, -10.0).0, 0);
+    }
+
+    #[test]
+    fn matching_prefix_cannot_pass_in_either_order() {
+        let short = r#"{"sweep":{"steps":[
+            {"pps_target":1000,"pps_achieved":1000,"nccl_busbw":100.0}]}}"#;
+        for (a, b) in [(OLD, short), (short, OLD)] {
+            let (old, new) = parse_pair(a, b);
+            let mut out = Vec::new();
+            let err = diff_reports(&old, &new, -10.0, -10.0, &mut out).unwrap_err();
+            assert!(err.contains("step counts differ"));
+            assert!(out.is_empty(), "no partial table or verdict");
+        }
+    }
+
+    #[test]
+    fn incomplete_reports_are_rejected_even_before_pairing() {
+        for report in [
+            r#"{"sweep":{"steps":[]}}"#,
+            r#"{"scenario":{"halted_early":true,"steps":[{"pps_achieved":1000}]}}"#,
+            r#"{"sweep":{"steps_planned":2,"steps":[{"pps_achieved":1000}]}}"#,
+        ] {
+            assert!(parse_report(&json::parse(report).unwrap()).is_err());
+        }
+        let complete = r#"{"scenario":{"halted_early":false,"steps_planned":1,
+            "steps":[{"pps_achieved":1000}]}}"#;
+        assert_eq!(run(complete, complete, -10.0, -10.0).0, 0);
     }
 
     #[test]

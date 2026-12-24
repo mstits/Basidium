@@ -54,15 +54,14 @@ test suite are gone. A 44-case golden harness checks the Rust build against
 output captured from C v2.6.1: packet bytes and exit codes exactly, reports
 with timing values masked.
 
-- **Same CLI, report formats and exit codes**, with one deliberate change:
-  usage errors exit 1. The C build exited 2, which collided with
-  "exit 2 = regression".
+- **Exit codes.** Usage errors and incomplete report comparisons exit 1.
+  A measured regression exits 2.
 - **The TUI no longer needs ncurses.** Same keys and overlays, built in.
 - **Unsafe code is denied crate-wide**, with three exceptions: the libpcap
   bindings (`src/pcap_ffi.rs`), the live send and capture layer
   (`src/live.rs`) and terminal control (`src/tui.rs`).
-- **Tests:** 139 offline `cargo test` cases (125 unit, 13 CLI, 1 parser fuzz
-  smoke test), the golden harness, and a 39-combination comparison against
+- **Tests:** Offline unit, CLI and parser fuzz smoke tests, the golden
+  harness, and a 39-combination comparison against
   the C binary (`make precedence`).
 
 **Known gaps against v2.6.1:**
@@ -350,6 +349,7 @@ graph TB
     REPORT_F --> |"today.json"| DIFF
     DIFF --> VERDICT
     VERDICT --> |"0 = OK"| OK["promote build"]
+    VERDICT --> |"1 = invalid comparison"| INVALID["hold for review"]
     VERDICT --> |"2 = regression"| FAIL["fail the gate / alert"]
 
     style B fill:#2d6,stroke:#000,color:#fff
@@ -360,6 +360,20 @@ graph TB
 ```
 
 ---
+
+## Air-gapped HPC environments
+
+Basidium has **zero external Rust crate dependencies**. [Cargo.lock](Cargo.lock)
+lists only Basidium. The application and its Rust tests use the standard
+library, so sites can review the Rust source without maintaining a crates.io
+mirror or transferring a vendor directory into the lab. Report comparisons
+run locally, keeping qualification data inside the air gap.
+
+The pinned Rust toolchain and its components must already be available
+inside the lab because rustup normally downloads them on first use.
+The system linker and libpcap development files are also required to build.
+Hosts running a dynamically linked binary need a compatible libpcap library.
+NCCL measurements require a separate NCCL test executable.
 
 ## Building
 
@@ -386,7 +400,7 @@ sudo make install PREFIX=/opt/local
 # 14-check self-test suite (packet builders + TCO/NCCL parsers)
 make selftest
 
-# Unit + integration tests (139 tests: every flag accept/reject path,
+# Unit + integration tests (flag acceptance and rejection,
 # packet-builder content via pcap-out, RNG determinism, profile loader,
 # diff regression detection, NCCL subprocess + degradation stubs, pcap
 # round-trips, exit contracts, signal graceful stop).  Does not need
@@ -551,7 +565,7 @@ Ramps injection rate from `start` to `end` PPS in `step` increments, holding eac
 ### Regression Detection
 | Flag | Description |
 |------|-------------|
-| `--diff <a.json> <b.json>` | Compare two reports; exit 2 on threshold breach (subcommand-style: skips other flags) |
+| `--diff <a.json> <b.json>` | Compare two reports; exit 1 for incomplete comparisons, 2 on threshold breach (subcommand-style: skips other flags) |
 | `--diff-threshold-pps N` | PPS regression threshold for `--diff` (default `-10`) |
 | `--diff-threshold-busbw N` | NCCL busbw regression threshold for `--diff` (default `-10`) |
 | `--seed N` | Seed RNG and probe signature deterministically (default: OS entropy from `/dev/urandom`) |
@@ -911,7 +925,8 @@ flowchart LR
 
     B1 -->|"baseline.json"| D
     B2 -->|"today.json"| D
-    D --> R{"step delta<br/>vs threshold"}
+    D -->|"incomplete or unequal step counts"| INVALID["exit 1 (hold for review)"]
+    D -->|"complete, equal step counts"| R{"step delta<br/>vs threshold"}
     R -->|"all within threshold"| OK["exit 0<br/>(merge / promote)"]
     R -->|"any breach"| FAIL["exit 2<br/>(fail the gate)"]
 
@@ -924,7 +939,14 @@ packet content of two runs at the same seed is bit-identical — the only
 legitimate source of variance between baseline and today is the fabric
 itself.
 
-`--diff` outputs a step-by-step table:
+**Only exit 0 passes the comparison.** `--diff` exits 1 before printing a
+table if either report has no steps, marks `halted_early` as true, or has a
+`steps_planned` value that disagrees with its recorded count. It also exits 1
+if the two counts differ, even when every shared step matches. Use a known
+complete baseline. Two equally truncated reports without completion metadata
+cannot be distinguished from two shorter runs by count alone.
+
+For comparable reports, `--diff` outputs a step-by-step table:
 
 ```
 step  mode        old_pps      new_pps     Δpps%    old_busbw  new_busbw   Δbusbw%

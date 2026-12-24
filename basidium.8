@@ -306,7 +306,10 @@ percentage threshold (sign-tolerant: \fI30\fR and \fI-30\fR both mean
 .TP
 .B \-\-diff \fIa.json\fR \fIb.json\fR [\-\-diff\-threshold\-pps \fIN\fR] [\-\-diff\-threshold\-busbw \fIN\fR]
 Compare two reports step-by-step and exit 2 if any axis exceeds the
-threshold (default \-10% on both). Subcommand-style: skips all other
+threshold (default \-10% on both). Exit 1 without a verdict if step
+counts differ, either report contains no steps, a run halted early,
+or a recorded step count disagrees with its planned count.
+Subcommand-style: skips all other
 flags and runs as a standalone diff utility.
 .SH EXAMPLES
 Unlimited MAC flood:
