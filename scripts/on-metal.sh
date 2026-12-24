@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Basidium on-metal verification round — the STAGE-REVIEW item of PR #1.
+# Basidium on-metal verification round: live checks the offline suite cannot cover.
 #
 #   RUNS LIVE INJECTION.  Operator-run on the lab bench only.
-#   Never wire this into make test / make check / CI: the network-safety
+#   Never wire this into make test / make check: the network-safety
 #   rule in tests/golden/README.md forbids live injection in automated
 #   gates.  This script is the sanctioned exception, run deliberately
 #   by a human who owns the interface.
@@ -17,7 +17,7 @@
 #   5. sniffer sanity: learning-mode live run must exit clean
 #   6. prints the manual TUI checklist (the one part that needs eyes)
 #
-# Usage (root, on the bench box, from a checkout of rust-cutover):
+# Usage (root, on the bench box, from a checkout of main):
 #   sudo scripts/on-metal.sh -t <tx-iface> -r <rx-iface> [-c c-bin] [-b rust-bin]
 #     -t  interface the DUT transmits on
 #     -r  interface the capture/sniffer listens on (other port / tap)
@@ -162,5 +162,5 @@ EOF
 printf '\n===== SUMMARY =====\n'
 printf 'passed: %s\n' "${#PASS[@]}"
 for f in "${FAIL[@]:-}"; do [ -n "$f" ] && printf 'failed: %s\n' "$f"; done
-[ "${#FAIL[@]}" -eq 0 ] && echo "ALL GREEN — PR #1 STAGE-REVIEW may proceed to merge" \
+[ "${#FAIL[@]}" -eq 0 ] && echo "ALL GREEN" \
                        || echo "fix the failed lines above, then re-run"

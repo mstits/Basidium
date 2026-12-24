@@ -5,7 +5,7 @@ All notable changes to Basidium are documented here.
 ## [3.0.0] — 2026-12-23
 
 The Rust release. The entire codebase is now Rust (`cargo build`,
-edition 2021); every C source, header, the gcc Makefile, and the shell
+edition 2024); every C source, header, the gcc Makefile, and the shell
 test suite are deleted. Behavioral parity with v2.6.1 was proven by the
 44-case golden differential harness (reports, PCAP wire bytes, stdout,
 exit codes) against the frozen C-oracle captures — `make golden` now
@@ -18,9 +18,9 @@ verifies the Rust binary against those captures under `--contract rust`.
   `pcapfile.rs` (pure-Rust pcap reader/writer), `engine.rs` (loops,
   sweep/scenario, reports, shared cell), `tco.rs`, `tui.rs`,
   `nccl.rs`, `profiles.rs`, `nic_stats.rs`, `report.rs`, `diff.rs`.
-- **`unsafe` reduced to one documented carve-out** (`src/pcap_ffi.rs`,
-  plus the terminal-control FFI inside `src/tui.rs`); the crate denies
-  `unsafe_code` everywhere else.
+- **`unsafe` limited to three documented files:** `src/pcap_ffi.rs`,
+  `src/live.rs` and `src/tui.rs`. The crate denies `unsafe_code`
+  everywhere else.
 - **TUI without ncurses.** `--tui` is now pure-std ANSI (same keys,
   panels, overlays); the migrated repo builds offline.
 - **Exit contract amendment (AUDIT H4).** Usage/validation errors exit 1
@@ -36,11 +36,26 @@ verifies the Rust binary against those captures under `--contract rust`.
   pinned, volatile keys masked; NCCL-stub report fixtures).
 - `src/pcapfile.rs` round-trip + truncation/bad-magic/pcapng unit tests.
 - Learning-aware source-MAC redraw in the builders (C flood.c:381-383).
+- `rust-toolchain.toml` pins the Rust version every local gate runs on.
 - Pure-std ANSI TUI with disclaimer/intro/help/profiles overlays.
 
 ### Removed
 - All C sources and headers, `tests/run-all.sh`, `tests/rng_probe.c`,
   the gcc/ncurses/sanitizer build rules, the libncurses dependency.
+
+### Fixed
+- The TUI looked for NIC counters under `/sys` instead of
+  `/sys/class/net`, so Linux always showed "NIC stats: n/a".
+- `make` rebuilds after a source edit, and `make install` works on a
+  clean tree.
+
+### Known gaps against 2.6.1
+- Sending uses one thread. `-t` is accepted and recorded, but does not add
+  senders.
+- NIC statistics are Linux only. The macOS and BSD reader is not ported.
+- `--pcap-replay` cannot be combined with `--tui`, `--sweep` or
+  `--scenario`.
+- Live throughput against the C build has not been measured yet.
 
 ## [2.6.1] — 2026-06-10
 

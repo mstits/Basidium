@@ -11,7 +11,7 @@ about: Suggest a new feature or flood mode
 
 **Example usage**
 ```sh
-sudo ./basidium -i eth0 ...
+sudo basidium -i eth0 ...
 ```
 
 **Additional context**

@@ -22,8 +22,10 @@ All contributions must be for authorized, defensive, or diagnostic use cases. Pu
    cargo fmt --check
    cargo clippy --all-targets -- -D warnings
    ```
-   For live injection testing, use `sudo make selftest` (or run the TUI on
-   real interfaces).
+   `make check-all` runs the tests, golden, format and lint steps together.
+   `rust-toolchain.toml` pins the Rust version, so rustup picks the right one.
+   Live injection is tested by hand with `scripts/on-metal.sh`, only on an
+   isolated lab bench.
 5. New CLI flags must add `cargo test` accept and reject cases, plus a
    golden case when the flag produces stable artifacts (reports, pcap
    bytes, stdout).
@@ -33,13 +35,12 @@ All contributions must be for authorized, defensive, or diagnostic use cases. Pu
 
 - rustfmt (`cargo fmt`); clippy pedantic clean — any `allow` needs a
   justifying comment
-- `unsafe` is denied crate-wide except the documented libpcap carve-out
-  (`src/pcap_ffi.rs`) and the terminal-control block in `src/tui.rs`
+- `unsafe` is denied crate-wide except in `src/pcap_ffi.rs`, `src/live.rs`
+  and `src/tui.rs`
 - No `unwrap`/`expect` outside startup and tests
 - New packet builders must include a corresponding selftest case
-- New on-the-wire structs are `#[repr(packed)]` with compile-time size
-  assertions so a future ABI shift fails the build instead of silently
-  shipping malformed frames
+- Frames are built with explicit byte writes, not packed structs, and each
+  new builder gets a golden wire fixture
 - Rate/mode handoff to the engine goes through the shared `TuiLive` cell
   and per-tick config shadows — do not introduce other write paths
 

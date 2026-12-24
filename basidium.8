@@ -1,6 +1,6 @@
-.TH BASIDIUM 8 "2026-06-10" "Basidium v3.0.0" "System Administration"
+.TH BASIDIUM 8 "2026-12-23" "Basidium v3.0.0" "System Administration"
 .SH NAME
-basidium \- multi-threaded Layer-2 stress and hardware evaluation tool
+basidium \- Layer-2 stress and hardware evaluation tool
 .SH SYNOPSIS
 .B sudo basidium
 .B \-i
@@ -8,7 +8,7 @@ basidium \- multi-threaded Layer-2 stress and hardware evaluation tool
 .RI [ options ]
 .SH DESCRIPTION
 .B Basidium
-is a multi-threaded Layer-2 packet injection utility for stress-testing and
+is a Layer-2 packet injection utility for stress-testing and
 evaluating network hardware in authorized, airgapped interoperability labs.
 It supports CAM table flooding, gratuitous ARP storms, DHCP starvation,
 802.1Qbb PFC PAUSE injection, IPv6 Neighbor Discovery flooding, IGMP snooping
@@ -58,7 +58,8 @@ IGMPv2 Membership Report flood. Exhausts IGMP snooping tables.
 Network interface to inject on (required).
 .TP
 .BI \-t " threads"
-Number of worker threads (default: 1, max: 16).
+Accepted for compatibility (1\(en16, default 1) and recorded in reports.
+Sending uses one thread.
 .TP
 .BI \-r " pps"
 Rate limit in packets per second. 0 = unlimited.
@@ -182,7 +183,7 @@ Mutually exclusive with
 .SS "Output & Logging"
 .TP
 .B \-v
-Verbose per-thread and live PPS output.
+Verbose startup and live PPS output.
 .TP
 .BI \-l " file"
 JSON event log.
@@ -203,6 +204,11 @@ instead of injecting.
 Replay
 .I .pcap
 onto the interface.
+Cannot be combined with
+.BR \-\-tui ,
+.B \-\-sweep
+or
+.BR \-\-scenario .
 .SS "NCCL Correlation"
 .TP
 .B \-\-nccl
@@ -303,9 +309,9 @@ Compare two reports step-by-step and exit 2 if any axis exceeds the
 threshold (default \-10% on both). Subcommand-style: skips all other
 flags and runs as a standalone diff utility.
 .SH EXAMPLES
-Unlimited MAC flood, 4 threads:
+Unlimited MAC flood:
 .RS
-.B sudo basidium -i eth0 -t 4
+.B sudo basidium -i eth0
 .RE
 .PP
 ARP flood at 5000 pps with TUI:
@@ -318,9 +324,9 @@ PFC PAUSE flood on RDMA priority 3:
 .B sudo basidium -i eth0 -M pfc --pfc-priority 3 --pfc-quanta 65535
 .RE
 .PP
-IGMP snooping exhaustion, 4 threads:
+IGMP snooping exhaustion:
 .RS
-.B sudo basidium -i eth0 -M igmp -t 4
+.B sudo basidium -i eth0 -M igmp
 .RE
 .PP
 STP TCN BPDU flood:
@@ -330,7 +336,7 @@ STP TCN BPDU flood:
 .PP
 QinQ double-tagging, outer VID 200, inner VID 100:
 .RS
-.B sudo basidium -i eth0 -V 100 --qinq 200 -t 4
+.B sudo basidium -i eth0 -V 100 --qinq 200
 .RE
 .PP
 Rate sweep 1k\(en50k pps, 5k step, 10s hold, write report:
@@ -411,9 +417,10 @@ Requires root privileges for raw packet injection via libpcap.
 .PP
 On Linux, NIC statistics are read from
 .IR /sys/class/net/<iface>/statistics/ .
+They are not available on other platforms.
 .PP
 The TUI
-.B ( \-\-tui )
+.RB ( \-\-tui )
 is built in and needs no extra libraries.
 .PP
 PFC PAUSE frames use reserved MAC

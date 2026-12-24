@@ -8,7 +8,7 @@ manifest via --verify --bin, so both toolchains are measured by one harness.
 
 All cases are OFFLINE: none passes -i, so no case can inject packets
 (basidium.c:697 refuses to run without -i; --dry-run / --pcap-out use
-pcap_open_dead).  Live injection is never part of CI — see ROADMAP.md.
+pcap_open_dead).  Live injection is never part of this harness — see ROADMAP.md.
 
 Report fixtures are structural, not byte-exact: JSON keys/nesting/types and
 CSV columns are pinned, while timing-derived values (generated, peak_pps,

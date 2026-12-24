@@ -1,6 +1,6 @@
-# Basidium (V3.0.0)
+# Basidium (v3.0.0)
 
-**Multi-threaded Layer-2 Stress & Hardware Evaluation Tool for GPU Cluster Fabrics**
+**Layer-2 Stress & Hardware Evaluation Tool for GPU Cluster Fabrics**
 
 <img width="709" height="497" alt="Basidium Screenshot" src="https://github.com/user-attachments/assets/1fe90db9-669f-4a5e-9c48-4ea22cd53733" />
 
@@ -40,34 +40,39 @@ In a GPU cluster, **the network fabric is the basidium**. The models get the hea
 
 **What it isn't:**
 
-- **Not a single-host line-rate generator for 400/800 GbE spines.** libpcap caps around 3–5 Mpps/core. Saturating a real GPU spine takes multiple coordinated injectors or an AF_XDP / DPDK backend. Multi-host coordination and a faster TX backend are tracked for v2.7.
+- **Not a single-host line-rate generator for 400/800 GbE spines.** libpcap caps around 3–5 Mpps/core. Saturating a real GPU spine takes multiple coordinated injectors or an AF_XDP / DPDK backend. Multi-host coordination and a faster TX backend are tracked in [`ROADMAP.md`](ROADMAP.md).
 - **Not a substitute for a real training workload.** `nccl-tests` allreduce is a proxy. Overlapped gradient sync in real Megatron / NeMo steps has different congestion dynamics that allreduce alone does not capture.
 - **Not a realistic PFC backpressure simulator.** PFC PAUSE flooding is brute-force frame injection — it verifies *"does the switch's PFC watchdog fire correctly under malformed input"*, not realistic buffer-pressure feedback loops driven by actual queue occupancy.
 - **Not for production fabrics.** See the Total Cluster Outage warning below.
 
 **Where it earns its keep:** airgapped lab qualification, firmware / topology regression gates (`--seed` + `--diff` + exit 2), PFC watchdog verification, fail-open detection during bring-up, and CI-style fabric checks for teams that don't have or don't want commercial test gear.
 
-### What's new in v3.0.0 — the Rust release
+### What's new in v3.0.0: the Rust release
 
-The entire codebase has been rewritten in Rust (`cargo build`, edition
-2021).  Behavioral parity with v2.6.1 was proven by a 44-case golden
-differential harness that captured reports, PCAP wire bytes, stdout, and
-exit codes from the C binary and now verifies the Rust build against
-those frozen captures byte-for-byte.  The C sources, the gcc build, and
-the shell test suite are gone; the only unsafe code left is the
-documented libpcap FFI.
+The entire codebase is now Rust. The C sources, the gcc build and the shell
+test suite are gone. A 44-case golden harness checks the Rust build against
+output captured from C v2.6.1: packet bytes and exit codes exactly, reports
+with timing values masked.
 
-- Same CLI surface, same report formats, same exit codes (usage errors
-  exit 1 — a deliberate amendment over the C build's 2, which collided
-  with the "exit 2 = regression" contract).
-- The TUI is now pure-std ANSI — no ncurses dependency — with the same
-  keys, panels, disclaimer/intro/help overlays, and profiles menu.
-- Tests: 136 `cargo test` cases — 123 unit/integration plus a 13-case
-  CLI integration suite ported line-by-line from the retired C shell
-  suite (exit-code matrices, print-config arithmetic, signal graceful
-  stop, report-form parsing, frame invariants) — plus the golden
-  harness (`make golden`); `cargo clippy --all-targets -- -D warnings`
-  (pedantic) and `cargo fmt --check` are release gates.
+- **Same CLI, report formats and exit codes**, with one deliberate change:
+  usage errors exit 1. The C build exited 2, which collided with
+  "exit 2 = regression".
+- **The TUI no longer needs ncurses.** Same keys and overlays, built in.
+- **Unsafe code is denied crate-wide**, with three exceptions: the libpcap
+  bindings (`src/pcap_ffi.rs`), the live send and capture layer
+  (`src/live.rs`) and terminal control (`src/tui.rs`).
+- **Tests:** 139 offline `cargo test` cases (125 unit, 13 CLI, 1 parser fuzz
+  smoke test), the golden harness, and a 39-combination comparison against
+  the C binary (`make precedence`).
+
+**Known gaps against v2.6.1:**
+
+- **Sending uses one thread.** `-t` is still accepted and recorded in
+  reports, but it does not add senders.
+- **NIC statistics are Linux only.** The macOS and BSD reader is not ported.
+- **`--pcap-replay` cannot be combined with `--tui`, `--sweep` or `--scenario`.**
+- **Live performance is unmeasured.** Throughput against the C build still has
+  to be checked on real hardware with `scripts/on-metal.sh`.
 
 ### What's new in v2.6.1
 
@@ -119,7 +124,7 @@ selftest and scenario dry-run; 136 regression assertions.
   dropping the very probe-signature frames the C-level fail-open check
   was looking for, making the feature non-functional. Filter removed;
   README documents the macOS-noisy caveat (TX is captured locally on
-  BPF — receiver-mode design in v2.7 closes the gap).
+  BPF; a planned receiver mode closes the gap).
 - **Stack buffer overflow fixed** (`-J 9216 -V N --qinq M`,
   ASan-confirmed). Wire-format off-by-one in IPv6 ND solicited-node
   multicast destination corrected to RFC 4291 §2.7.1.
@@ -154,21 +159,14 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full list with code locations.
   debugging silently-merged profile loads.
 - **`--seed N`, `--ndjson`, `--csv`, `--report-compact`** — deterministic
   runs and machine-readable output for downstream tooling.
-- **Hardening** — atomic config handoff between the UI/engine threads
-  (per-tick `TuiLive` cell + config shadow), `repr(packed)` wire-format
-  structs with compile-time size assertions, strict argument parsing
-  everywhere (`-V 5000`, `-T 10.0.0.0/40`, `-S 00:11`, `--duration 5x`
-  now error out instead of corrupting state), `sigaction` + SIGPIPE
-  ignored, OS-entropy RNG seeding, and a `clock_gettime`-based
-  per-packet rate limiter.
-- **`cargo test`** — 136 tests (unit/integration plus a 13-case CLI
-  suite ported 1:1 from the retired C shell suite) covering every
-  flag, error path, packet builder (via `--pcap-out`), RNG
-  determinism, profile loader, diff regression detection, NCCL
-  subprocess handling, signal handling, and exit contracts, plus
-  44 golden differential fixtures against the frozen v2.6.1 C oracle
-  captures; `make check` validates every shipped scenario; the man
-  page lints clean with `mandoc -Tlint`.
+- **Hardening** — atomic `conf.mode`/`conf.pps`, packed wire-format structs
+  with `_Static_assert`, validated `strtol` everywhere (`-V 5000`,
+  `-T 10.0.0.0/40`, `-S 00:11`, `--duration 5x` now error out instead of
+  corrupting state), `sigaction` + SIGPIPE-ignore, OS-entropy RNG seeding,
+  proper `clock_gettime`-based per-packet rate limiter.
+- **`make test`** — exhaustive offline test runner (163 assertions);
+  `make asan` / `make tsan` for sanitizer rebuilds; `make check` validates
+  every shipped scenario; the man page lints clean with `mandoc -Tlint`.
 - **Bash completion** in `contrib/basidium.bash`.
 
 ### Core Capabilities
@@ -234,9 +232,9 @@ graph TD
     LIVE --> PCAP["libpcap (FFI)<br/>pcap_inject<br/>pcap_next_ex"]
     TCO --> |"TuiLive shared cell<br/>rate/mode handoff"| LIVE
     SWEEP --> |"step rates<br/>+ launches NCCL"| NCCL
-    TCO --> |"launches NCCL<br/>per step"| NCCL["nccl.rs<br/>fork + execvp<br/>(no shell)"]
+    TCO --> |"launches NCCL<br/>per step"| NCCL["nccl.rs<br/>direct spawn<br/>(no shell)"]
     TUI --> |"request/ack cell"| TCO
-    TUI --> NIC["nic_stats.rs<br/>Linux: /sys/class/net<br/>macOS: getifaddrs"]
+    TUI --> NIC["nic_stats.rs<br/>Linux: /sys/class/net"]
     CLI --> REPORT["report.rs<br/>JSON / CSV / compact<br/>halted_early marker"]
     CLI --> PROFILES["profiles.rs<br/>XDG_CONFIG_HOME<br/>+ legacy ~/.basidium/"]
     SWEEP -.-> |"--stop-on-degradation"| CLI
@@ -261,9 +259,9 @@ graph LR
         M7[igmp<br/>multicast snoop]
     end
 
-    subgraph "Worker Thread"
+    subgraph "TX Thread"
         FP[Fast path<br/>Xorshift128+<br/>direct MAC write]
-        SP[Slow path<br/>per-thread RNG<br/>full packet rebuild]
+        SP[Slow path<br/>full packet rebuild]
     end
 
     M0 -->|no stealth/VLAN-range| FP
@@ -271,29 +269,16 @@ graph LR
     M1 & M2 & M3 & M4 & M5 & M6 & M7 --> SP
 ```
 
-### Thread-Safe RNG Architecture
+### RNG Architecture
 
 ```mermaid
 graph TD
-    SRC{"--seed N<br/>set?"} -->|"no"| ENTROPY["entropy_seed<br/>getrandom() / urandom"]
-    SRC -->|"yes"| FIXED["rng_base_seed = N<br/>(deterministic)"]
-    ENTROPY & FIXED --> MAIN[main thread<br/>derives probe_signature]
-
-    MAIN --> W0[Worker 0<br/>rng_init_seed offset=0]
-    MAIN --> W1[Worker 1<br/>rng_init_seed offset=1]
-    MAIN --> WN[Worker N<br/>rng_init_seed offset=N]
-
-    W0 --> MIX0["SplitMix64<br/>finalizer (decorrelate<br/>adjacent offsets)"]
-    W1 --> MIX1["SplitMix64<br/>finalizer"]
-    WN --> MIXN["SplitMix64<br/>finalizer"]
-
-    MIX0 --> RNG0[xorshift128+<br/>thread-local state]
-    MIX1 --> RNG1[xorshift128+<br/>thread-local state]
-    MIXN --> RNGN[xorshift128+<br/>thread-local state]
-
-    RNG0 --> B0[build_packet_*<br/>rng_rand for MACs,IPs]
-    RNG1 --> B1[build_packet_*<br/>rng_rand for MACs,IPs]
-    RNGN --> BN[build_packet_*<br/>rng_rand for MACs,IPs]
+    SRC{"--seed N<br/>set?"} -->|"no"| ENTROPY["entropy_seed<br/>/dev/urandom"]
+    SRC -->|"yes"| FIXED["base seed = N<br/>(deterministic)"]
+    ENTROPY & FIXED --> MAIN["main thread<br/>derives probe signature"]
+    MAIN --> MIX["SplitMix64 finalizer"]
+    MIX --> RNG["xorshift128+ state<br/>owned by the sender"]
+    RNG --> BUILD["build_packet_*<br/>random MACs and IPs"]
 ```
 
 ### TUI Launch Sequence
@@ -302,23 +287,23 @@ graph TD
 sequenceDiagram
     participant User
     participant TUI
-    participant Workers
+    participant Sender
     participant Sniffer
     participant Switch
 
     User->>TUI: launch --tui
-    TUI->>Workers: spawn (standby)
+    TUI->>Sender: spawn (standby)
     TUI->>Sniffer: spawn (if learning/detect)
     User->>TUI: press s (start)
-    TUI->>Workers: set is_started=1
+    TUI->>Sender: open the standby gate
     loop inject
-        Workers->>Switch: inject frames (probe_signature in ip_id)
+        Sender->>Switch: inject frames (probe_signature in ip_id)
         Switch-->>Sniffer: echo (if fail-open)
-        Sniffer->>Sniffer: memcpy ip_id, compare to probe
+        Sniffer->>Sniffer: read ip_id, compare to probe
         Sniffer-->>TUI: fail_open_detected alert
     end
     User->>TUI: press q
-    TUI->>Workers: set is_running=0
+    TUI->>Sender: stop
 ```
 
 ### Where Basidium Fits in a GPU Cluster
@@ -378,9 +363,10 @@ graph TB
 
 ## Building
 
-**Dependencies:** a Rust toolchain (`cargo`, edition 2021), `libpcap-dev`,
-`make` (thin wrapper), `python3` (for `make golden` only), `mandoc`
-(optional, for man-page lint).  The TUI is pure-std ANSI — no ncurses.
+**Dependencies:** `rustup`, libpcap and `make`. `python3` is needed only for
+`make golden` and `make precedence`, and `mandoc` only to lint the man page.
+`rust-toolchain.toml` pins the Rust version, and rustup installs it on the
+first build. The minimum supported version is 1.85 (edition 2024).
 
 ```sh
 # Debug build (binary at target/debug/basidium)
@@ -391,6 +377,8 @@ make release
 
 # Install to /usr/local (includes man page, examples, bash completion)
 sudo make install
+# If sudo cannot find cargo:
+sudo env "PATH=$PATH" "HOME=$HOME" make install
 
 # Custom prefix
 sudo make install PREFIX=/opt/local
@@ -398,7 +386,7 @@ sudo make install PREFIX=/opt/local
 # 14-check self-test suite (packet builders + TCO/NCCL parsers)
 make selftest
 
-# Unit + integration tests (136 tests: every flag accept/reject path,
+# Unit + integration tests (139 tests: every flag accept/reject path,
 # packet-builder content via pcap-out, RNG determinism, profile loader,
 # diff regression detection, NCCL subprocess + degradation stubs, pcap
 # round-trips, exit contracts, signal graceful stop).  Does not need
@@ -407,12 +395,15 @@ make test
 
 # Golden-fixture contract check against the frozen v2.6.1 C captures
 make golden
+
+# Tests, golden, rustfmt and clippy together
+make check-all
 ```
 
 **Platform notes:**
-- Linux: fully supported; NIC TX/RX statistics read from `/sys/class/net/`
-- macOS: fully supported; NIC statistics read via `getifaddrs()` + `AF_LINK` `if_data`
-- FreeBSD / OpenBSD / NetBSD: NIC statistics supported via same BSD `getifaddrs()` path
+- Linux: NIC statistics are read from `/sys/class/net/`
+- macOS: builds and passes the offline suite. NIC statistics show `n/a`, and `--detect` is unreliable (see below)
+- FreeBSD / OpenBSD / NetBSD: untested with the Rust build
 - Raw packet injection requires root (`sudo`) on all platforms
 
 ---
@@ -425,16 +416,16 @@ make                          # cargo build -> target/debug/basidium
                               # (release: make release -> target/release/basidium)
 
 # ---- Basic Stress ----
-sudo target/debug/basidium -i eth0 -t 4                         # MAC CAM flood, 4 threads
+sudo target/debug/basidium -i eth0                              # MAC CAM flood
 sudo target/debug/basidium -i eth0 -M arp -r 5000 --tui         # ARP storm at 5000 pps with TUI
 sudo target/debug/basidium -i eth0 -M pfc                       # PFC PAUSE flood on RDMA priority 3
-sudo target/debug/basidium -i eth0 -M igmp -t 4                 # IGMP snooping exhaustion
+sudo target/debug/basidium -i eth0 -M igmp                      # IGMP snooping exhaustion
 
 # ---- Rate Sweep + NCCL Correlation ----
 sudo target/debug/basidium -i eth0 --sweep 1000:50000:5000:30 --nccl --report
 
 # ---- TCO Scenario ----
-sudo target/debug/basidium -i eth0 --scenario pfc-ramp.tco --nccl --report
+sudo target/debug/basidium -i eth0 --scenario examples/pfc-stress-ramp.tco --nccl --report
 
 # ---- Fail-Open Detection ----
 sudo target/debug/basidium -i eth0 --detect -A --tui
@@ -479,7 +470,7 @@ sudo target/debug/basidium -i eth0 --scenario examples/pfc-recovery.tco --nccl \
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-i <iface>` | required | Network interface |
-| `-t <n>` | 1 | Worker threads (max 16) |
+| `-t <n>` | 1 | Accepted for compatibility (1-16) and recorded in reports; sending uses one thread |
 | `-r <pps>` | 0 (unlimited) | Rate limit packets/sec |
 | `-J <bytes>` | 60 | Frame size (60-9216); honored by `mac` mode only — other modes emit a fixed-size frame |
 | `-n <count>` | 0 (unlimited) | Stop after N frames |
@@ -520,7 +511,7 @@ Ramps injection rate from `start` to `end` PPS in `step` increments, holding eac
 ### Output & Logging
 | Flag | Description |
 |------|-------------|
-| `-v` | Verbose per-thread and live PPS |
+| `-v` | Verbose startup and live PPS |
 | `-l <file>` | JSON event log |
 | `--tui` | Interactive dashboard (pure-std ANSI) |
 | `--report [file]` | JSON session report on exit |
@@ -531,7 +522,7 @@ Ramps injection rate from `start` to `end` PPS in `step` increments, holding eac
 | Flag | Description |
 |------|-------------|
 | `--nccl` | NCCL busbw correlation panel in TUI; per-step measurement during `--sweep` and `--scenario` |
-| `--nccl-binary <path>` | Path to nccl-tests binary (implies `--nccl`); default `/usr/local/bin/all_reduce_perf`. Launched via `fork`+`execvp` with no shell |
+| `--nccl-binary <path>` | Path to nccl-tests binary (implies `--nccl`); default `/usr/local/bin/all_reduce_perf`. Launched directly, with no shell |
 
 ### TCO (Targeted Congestion Orchestration)
 | Flag | Description |
@@ -563,7 +554,7 @@ Ramps injection rate from `start` to `end` PPS in `step` increments, holding eac
 | `--diff <a.json> <b.json>` | Compare two reports; exit 2 on threshold breach (subcommand-style: skips other flags) |
 | `--diff-threshold-pps N` | PPS regression threshold for `--diff` (default `-10`) |
 | `--diff-threshold-busbw N` | NCCL busbw regression threshold for `--diff` (default `-10`) |
-| `--seed N` | Seed RNG and probe signature deterministically (default: OS entropy via `getrandom()` / `/dev/urandom`) |
+| `--seed N` | Seed RNG and probe signature deterministically (default: OS entropy from `/dev/urandom`) |
 
 ### Diagnostics
 | Flag | Description |
@@ -596,11 +587,11 @@ Launch with `--tui`. Starts in **STANDBY** — no injection until you press `s` 
 | `v` | Set VLAN ID |
 | `n` | Launch NCCL test (requires `--nccl`) |
 | `b` | Record NCCL baseline |
-| `l` | Load `.pcap` for replay |
+| `l` | Note a `.pcap` path. Replay does not run inside the TUI; use `--pcap-replay` without `--tui` |
 
 ### Panels
 - **Header** — mode, interface, `[STANDBY]`/`[RUNNING]`/`[PAUSED]`, blinking `[!FAIL-OPEN DETECTED!]` when triggered
-- **Live Stats** — PPS, total frames, uptime, session countdown, sparkline, per-thread PPS, NIC tx/rx/drop/error
+- **Live Stats** — PPS, total frames, uptime, session countdown, wire rate, sparkline, and whether the NIC is readable (Linux)
 - **Config** — mode, rate or sweep progress, threads, OUI, VLAN/PFC settings
 - **NCCL** — busbw, baseline, degradation% (with `--nccl`)
 - **Log** — scrolling event log
@@ -768,7 +759,7 @@ sudo target/debug/basidium -i eth0 --detect -A --tui
 > injected TX into the local capture stream. Linux raw sockets behave this
 > way by default, so the probe-signature path is reliable there. macOS BPF
 > captures TX frames locally, which would trigger the alert on every run —
-> on macOS, treat `--detect` as a no-op until v2.7's receiver-mode design
+> on macOS, do not rely on `--detect` until a planned receiver mode
 > closes the gap. Use `-A` (broadcast-rate adaptive throttling) as a coarse
 > proxy on macOS in the meantime.
 
@@ -835,12 +826,12 @@ Example report (with NCCL correlation):
 
 ## TCO — Targeted Congestion Orchestration
 
-Scenario files (`.tco`) define multi-step, multi-mode congestion patterns for automated fabric qualification. The orchestrator thread steps through each configuration, dynamically switching worker threads between flood modes at runtime. With `--nccl`, each step measures application-layer throughput under the current congestion conditions.
+Scenario files (`.tco`) define multi-step, multi-mode congestion patterns for automated fabric qualification. The orchestrator thread steps through each configuration, switching flood modes at runtime. With `--nccl`, each step measures application-layer throughput under the current congestion conditions.
 
 ```mermaid
 flowchart TD
-    LOAD["Load + validate .tco scenario<br/>(or basidium --validate file)"] --> STEP["Apply step: _Atomic conf.mode + conf.pps<br/>workers detect change, memset buffer, rebuild template"]
-    STEP --> INJECT["Workers inject at target rate"]
+    LOAD["Load + validate .tco scenario<br/>(or basidium --validate file)"] --> STEP["Apply step: mode + pps<br/>sender wipes buffer, rebuilds template"]
+    STEP --> INJECT["Inject at target rate"]
     INJECT --> NCCL_Q{"--nccl?"}
     NCCL_Q --> |yes| NCCL_RUN["Launch NCCL test<br/>measure busbw under congestion"]
     NCCL_Q --> |no| HOLD["Hold for duration_s"]
@@ -928,7 +919,7 @@ flowchart LR
     style FAIL fill:#c33,stroke:#000,color:#fff
 ```
 
-`--seed N` makes the worker RNG and probe signature deterministic, so the
+`--seed N` makes the RNG and probe signature deterministic, so the
 packet content of two runs at the same seed is bit-identical — the only
 legitimate source of variance between baseline and today is the fabric
 itself.
@@ -1004,7 +995,7 @@ With `-V 100 --qinq 200` the wire format is:
 Useful for provider bridges (802.1ad), metro Ethernet, and L2VPN stitching.
 
 ```sh
-sudo target/debug/basidium -i eth0 -V 100 --qinq 200 -t 4
+sudo target/debug/basidium -i eth0 -V 100 --qinq 200
 ```
 
 ---
@@ -1038,29 +1029,32 @@ basidium --profile rdma-stress --print-config
 ## Source Layout
 
 ```
-src/main.rs         main(), CLI parsing, engine orchestration, signals
-src/builders.rs     packet builders + wire formats (repr(packed) with
-                    compile-time size assertions), RNG (xorshift128+ seeded
-                    via getrandom()/urandom + SplitMix64)
-src/live.rs         TX worker, per-packet pacing (clock_gettime-equivalent
-                    + nanosleep), sniffer, replay, signal handling
-src/pcap_ffi.rs     the only unsafe FFI carve-out: libpcap bindings
-src/pcapfile.rs     pure-Rust classic-pcap reader (writer via --pcap-out)
-src/engine.rs       run loops, rate limiter, sweep/scenario orchestration,
-                    reports, shared TuiLive cell, selftest
-src/tco.rs          TCO scenario parser + orchestrator; honors
-                    --stop-on-degradation (fail-fast on NCCL regression)
-src/tui.rs          pure-std ANSI TUI (no ncurses)
-src/nccl.rs         NCCL subprocess orchestration via fork + execvp
-                    (no shell evaluation); lockless status handoff
-src/profiles.rs     named profile save/load with XDG_CONFIG_HOME support,
-                    CRLF tolerance, strict field parsing, name sanitization;
-                    refuses /tmp fallback when HOME is unset
-src/nic_stats.rs    NIC statistics (Linux: sysfs, macOS/BSD: getifaddrs)
-src/report.rs       JSON / CSV / compact session report writer; emits
-                    halted_early + steps_planned on truncated runs
-src/diff.rs         --diff regression detection: parse two reports, compare
-                    pps_achieved + nccl_busbw step-by-step, exit 2 on breach
+src/main.rs         CLI parsing, mode dispatch, help text
+src/lib.rs          crate root and module list
+src/config.rs       effective config and --print-config
+src/modes.rs        flood mode names
+src/builders.rs     packet builders, written byte by byte and pinned by
+                    golden wire fixtures
+src/rng.rs          xorshift128+ seeded through SplitMix64
+src/engine.rs       run loops, sweep and scenario orchestration, pcap
+                    writer, event log, shared TuiLive cell
+src/live.rs         live sender with per-frame pacing, sniffer, replay,
+                    signal handling
+src/learned.rs      MACs seen by the sniffer in learning mode
+src/pcap_ffi.rs     libpcap bindings
+src/pcapfile.rs     pcap file reader for --pcap-replay
+src/tco.rs          scenario parser
+src/tui.rs          interactive dashboard
+src/nccl.rs         runs nccl-tests without a shell and parses its output
+src/profiles.rs     named profile save and load, with strict validation
+src/nic_stats.rs    NIC statistics (Linux sysfs)
+src/report.rs       JSON, CSV and compact reports
+src/json.rs         bounded JSON parser used by --diff
+src/diff.rs         --diff regression detection
+src/selftest.rs     the 14 built-in --selftest checks
+tests/cli_suite.rs  end-to-end CLI tests
+tests/fuzz_smoke.rs deterministic parser fuzzing
+scripts/on-metal.sh live hardware checks, run by hand on a lab bench only
 contrib/
     basidium.bash   bash completion (modes, flags, scenario files, profiles)
 examples/*.tco      shipped scenarios (validated by `make check` via --validate)
@@ -1071,11 +1065,11 @@ basidium.8          man page (lints clean with `mandoc -Tlint`)
 
 ### Fast Path
 
-In MAC flood mode without stealth, learning, or VLAN-range active, workers use Xorshift128+ to overwrite only the 12 MAC bytes of a pre-built frame template — no packet-builder overhead, near wire-rate throughput. The fast path writes through a plain byte buffer, so alignment is a non-issue; mode switches under TCO trigger a buffer wipe + template rebuild before the next iteration so stale bytes from the previous mode never leak forward.
+In MAC flood mode without stealth, learning, or VLAN-range active, the sender uses Xorshift128+ to overwrite only the 12 MAC bytes of a pre-built frame template, with no packet-builder overhead. Mode switches under TCO trigger a buffer wipe + template rebuild before the next iteration so stale bytes from the previous mode never leak forward.
 
-### Thread Safety
+### Threading
 
-All packet builders accept a per-thread RNG state parameter. No global RNG calls occur in worker threads. Each thread initializes its own xorshift128+ state from a base seed (entropy or `--seed N`) mixed through SplitMix64 with a per-thread offset, so adjacent threads do not produce correlated streams. Rate/mode handoff from the sweep/scenario orchestrator and the TUI goes through the `TuiLive` shared cell and per-tick config shadows — the engine sees a consistent snapshot each tick. `cargo test` runs the full suite on every release; `cargo build --release` plus the golden harness is the release gate.
+One thread builds and sends frames. The sniffer, the TUI and NCCL runs each use their own thread. Rate and mode changes from the TUI, sweeps and scenarios pass through the shared `TuiLive` cell, so the sender always reads a consistent snapshot.
 
 ---
 
@@ -1083,16 +1077,16 @@ All packet builders accept a per-thread RNG state parameter. No global RNG calls
 
 | Dependency | Debian/Ubuntu | RHEL/Fedora | macOS (Homebrew) |
 |---------|--------------|-------------|-----------------|
-| Rust toolchain | rustup / distro cargo | rustup / distro cargo | `brew install rustup` |
+| Rust toolchain | rustup | rustup | `brew install rustup` |
 | libpcap | `libpcap-dev` | `libpcap-devel` | `brew install libpcap` (usually preinstalled) |
-| python3 | `python3` | `python3` (for `make golden` only) | preinstalled |
+| python3 | `python3` | `python3` (for `make golden` and `make precedence`) | preinstalled |
 | mandoc | `mandoc` | `mandoc` (optional, man-page lint) | `brew install mandoc` |
 
 ---
 
 ## License
 
-For authorized laboratory use.  
+MIT, see [LICENSE](LICENSE). For authorized laboratory use.  
 © Matthew Stits — https://github.com/mstits/Basidium
 
 *Build your models on a solid pedestal.*

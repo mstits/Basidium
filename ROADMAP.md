@@ -1,8 +1,19 @@
 # Basidium ROADMAP
 
-Status as of v2.6.1 (2026-06-10). Two tracks, one destination: every line of
-C eventually leaves, and what replaces it is faster, safer, and
-contract-identical.
+Status as of v3.0.0 (2026-12-23): the Rust migration is complete and merged.
+The phase notes below are kept as the record of how it was done.
+
+## Open Items
+
+| Item | Notes |
+|---|---|
+| Live hardware checks | Throughput against C, the sniffer, and the TUI on a real terminal. Run `scripts/on-metal.sh` on a lab bench |
+| Multi-threaded sending | `-t` is accepted but one thread sends. C used one sender per thread |
+| NIC statistics on macOS and BSD | The C `getifaddrs` reader is not ported |
+| `cargo-fuzz` targets | The offline smoke suite runs in `cargo test`; long fuzz runs do not exist yet |
+| AF_XDP sender | The faster TX backend |
+| Multi-host coordination | Designed alongside the AF_XDP sender |
+| Receiver mode for `--detect` | Closes the macOS gap where BPF captures our own frames |
 
 ## The Destination — Complete Rust Migration
 
@@ -13,7 +24,7 @@ the engine, judged by four bars:
 |---|---|
 | **Optimized** | TX fast path meets or beats C's Mpps/core on identical hardware and run configs; no allocation in the steady-state send loop; equal or better pps accuracy at low rates |
 | **Stable** | No panics on any input path (no `unwrap`/`expect` outside startup and tests); graceful SIGINT/SIGTERM behavior preserved; MSRV pinned |
-| **Secure** | `unsafe` confined to named, audited socket/BPF shims with documented invariants; `cargo-deny` + `cargo-audit` in CI; every parser fuzz-clean under `cargo-fuzz` |
+| **Secure** | `unsafe` confined to named, audited socket/BPF shims with documented invariants; `cargo-deny` + `cargo-audit` run locally before a release; every parser fuzz-clean under `cargo-fuzz` |
 | **Reliable** | Contract parity pinned by tests: every CLI flag and exit code (including `--stop-on-degradation` → 2), NDJSON/CSV/compact report schemas, `--seed`/`--diff` determinism, `cargo test` plus the 44-case golden harness passing against the Rust binary |
 
 Why: v2.6.1 alone shipped an ASan-confirmed stack overflow
@@ -53,15 +64,14 @@ Status: complete 2026-12-23. `tests/golden/` holds the 40-case manifest
 (18 byte-exact wire fixtures, 2 structural report fixtures, 17 exit-code
 cases, 3 deterministic-stdout cases) — `make golden` verifies 40/40 against
 the C oracle. Cargo scaffold green (clippy pedantic, rustfmt, MSRV pinned).
-CI wired for both toolchains. The manifest records current behavior
+The manifest records current behavior
 *including* the usage-error exit-2 wart (THREAT-MODEL T4) — any contract
 amendment is a conscious fixture change in the same commit as the fix.
 
 - Golden fixtures emitted by the C binary, consumed by both tracks: pcap-out
   captures per flood mode, NDJSON/CSV report snapshots, exit-code matrix
 - Cargo workspace scaffold (`basidium` lib + bin), MSRV pin, clippy pedantic
-  + rustfmt, CI lanes (test, clippy, fuzz-smoke, perf-smoke)
-- v2.7 scope decision recorded (see below)
+  + rustfmt, local gates (test, clippy, fuzz-smoke, perf-smoke)
 
 ## Phase 1 — Pure Logic, Zero Unsafe
 
@@ -87,7 +97,7 @@ real gap before libFuzzer ran: the replay reader honored an unbounded
 attacker-supplied `snaplen` (the C tool delegated this to libpcap's
 `pcap_check_header`, which clamps to `MAXIMUM_SNAPLEN`) — fixed with the
 same clamp.  The remaining half is nightly `cargo-fuzz` targets once the
-network allows the install; the smoke suite runs in CI today.  The
+network allows the install; the smoke suite runs in `cargo test` today.  The
 exotic flag-precedence combinations are verified by
 `tests/golden/precedence_diff.py` (39 combos byte-identical against
 the C v2.6.1 oracle, `make precedence`).
@@ -265,13 +275,6 @@ tooling constraint — the golden fixtures carry those regression duties.
 - Remaining open item, on-metal only: the perf gate (TX fast path
   Mpps/core) and live TUI interaction on real interfaces — tracked for
   the PR target system.
-
-## v2.7 Scope (interim, in C)
-
-| Item | Disposition |
-|---|---|
-| Multi-host coordination + faster TX backend | Tracked in README ("What it isn't"). The TX backend moves to Phase 3 (AF_XDP in Rust); multi-host coordination is designed alongside it, not before |
-| `--detect` receiver mode (closes the macOS BPF TX-echo gap) | Small enough to build twice, annoying to spec twice. Decision: prototype in C for v2.7 only if migration has not reached Phase 3 when v2.7 work starts; otherwise it lands in Rust, once |
 
 ## Risks
 

@@ -22,13 +22,12 @@ basidium-*.json
 .vscode/
 .idea/
 
-# Debug builds
+# Core dumps
 core
 core.*
 
-# macOS debug symbol bundles (asan / debug builds)
+# macOS debug symbol bundles
 *.dSYM/
 
-# Generated test artifacts (tests/run-all.sh keeps state in mktemp dirs,
-# but stray top-level reports from manual runs match basidium-*.json
-# already covered above)
+# Local planning notes (not for upstream)
+ROADMAP.local.md

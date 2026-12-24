@@ -5,7 +5,7 @@ about: Report a bug or unexpected behavior
 
 **Command run**
 ```sh
-sudo ./basidium ...
+sudo basidium ...
 ```
 
 **Expected behavior**
@@ -15,11 +15,12 @@ sudo ./basidium ...
 **Environment**
 - OS:
 - Kernel:
-- Compiler + version:
+- Basidium version (`basidium --version`):
+- Rust version (`rustc --version`):
 - libpcap version:
-- Build: `make` / `make TUI=1`
+- Build: debug (`make`) or release (`make release`)
 
 **Selftest result**
 ```
-sudo ./basidium --selftest
+basidium --selftest
 ```
