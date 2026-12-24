@@ -1,6 +1,22 @@
-# Basidium (v3.0.0)
+# Basidium
 
-**Layer-2 Stress & Hardware Evaluation Tool for GPU Cluster Fabrics**
+Basidium helps HPC teams compare GPU cluster fabrics before and after a
+firmware, topology, or configuration change. It records Layer 2 traffic
+rates alongside NCCL bus bandwidth so you can see which steps in a
+qualification run changed and by how much.
+
+**Project status · v3.0.0 on `main`**
+
+The C-to-Rust migration is complete. Live performance relative to v2.6.1
+still needs measurement on the same hardware. Basidium has
+[zero external Rust crate dependencies](#air-gapped-hpc-environments).
+
+[Current status](#current-status) · [Report comparison](#report-comparison) ·
+[Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
+
+> **Lab use only.** Live stress tests can interrupt service across a fabric.
+> Use isolated hardware you are authorized to test. Comparing saved reports
+> is an offline operation.
 
 <img width="709" height="497" alt="Basidium Screenshot" src="https://github.com/user-attachments/assets/1fe90db9-669f-4a5e-9c48-4ea22cd53733" />
 
@@ -8,15 +24,54 @@
 
 ---
 
-## Why This Exists
+## Current status
 
-Modern AI training and inference infrastructure depends on large GPU clusters interconnected by high-speed fabrics — typically RoCE or InfiniBand over 100/400/800 GbE. Collective communication libraries such as NCCL make heavy, continuous use of these fabrics: `allreduce`, `allgather`, `broadcast`, and related operations generate substantial traffic across multiple switch hops.
+The CLI, terminal dashboard, measurement engine, and report tools now use
+Rust 2024. The repository contains no legacy C implementation. The
+[manifest](Cargo.toml) declares Rust 1.85 as the minimum, and the
+[toolchain file](rust-toolchain.toml) pins 1.97.0 for development.
+The dashboard uses ANSI terminal controls without ncurses. The crate denies
+unsafe code by default, with exceptions for libpcap bindings, live I/O,
+and terminal control.
 
-In this environment, a single misbehaving switch, a misconfigured NIC, or a fabric policy error does not necessarily cause an obvious outage. Instead, it can manifest as **silent performance degradation** — NCCL throughput drops, step times increase, and GPU utilization falls. These symptoms are often subtle and slow to develop, making root cause identification genuinely difficult.
+| Area | Current coverage | Remaining work or limits |
+| --- | --- | --- |
+| Migration checks | [44 frozen cases](tests/golden/README.md) from C v2.6.1 cover output, exit codes, report structure, and packet bytes. | Timing and measured throughput are excluded from fixture comparisons. |
+| CLI compatibility | [39 additional flag combinations](tests/golden/precedence_diff.py) exercise option precedence. | Repeating this comparison requires a separate v2.6.1 executable. Usage errors now exit 1. |
+| Parser testing | [Deterministic tests](tests/fuzz_smoke.rs) exercise truncated and mutated inputs offline. | Long-running fuzz tests remain on the roadmap. |
+| Live measurements | The engine uses one sender. Reports retain the requested thread count for compatibility. | Throughput, capture behavior, and dashboard behavior on a physical terminal still need lab verification. |
+| Platform support | Linux exposes NIC statistics. macOS supports offline comparisons. | NIC counters are unavailable on macOS and BSD. The Rust build is untested on BSD. |
+| Replay | File replay runs separately from interactive sessions. | Replay cannot be combined with the dashboard, sweeps, or scenarios. |
 
-This problem is not limited to initial bring-up. GPU cluster fabrics are complex systems whose behavior can drift over time: firmware updates, configuration changes, physical layer degradation, and incremental topology changes can all introduce regressions that were not present at initial qualification. Periodic re-validation is a practical necessity, not a one-time exercise.
+See the [roadmap](ROADMAP.md) for open work and the [changelog](CHANGELOG.md)
+for the Rust migration and earlier C releases.
 
-Standard network qualification (like RFC 2544) does not exercise the fabric at the intensity needed for dense GPU clusters. Basidium provides the high-fidelity stress required to surface the failure modes that cause multi-million dollar idle-time in AI training.
+### Report comparison
+
+The latest change on `main` prevents a matching prefix from passing when
+one report ends early. For example, if a baseline contains ten steps and
+the new report contains nine, `--diff` exits 1 even if all nine match.
+The [regression tests](src/diff.rs) cover both report orders, empty runs,
+early halts, and mismatches between planned and recorded counts.
+
+| Exit | Meaning for `--diff` |
+| --- | --- |
+| `0` | No compared measurement breached an enabled threshold. |
+| `1` | Comparison failed. Check the inputs and run completeness before drawing a conclusion. |
+| `2` | At least one measured regression met or exceeded its threshold. |
+
+Use a known complete baseline. Equal counts alone cannot reveal two
+identically truncated reports that lack completion metadata. Check that
+the reports describe the same steps in the same order and include the
+measurements you need. A missing metric skips that comparison.
+
+## Why this exists
+
+A drop in training throughput can coincide with a network change even
+when the GPUs and workload stay the same. A per-step report lets an
+operator compare the requested rate, achieved rate, and NCCL bus bandwidth
+at the point where performance changed. Switch counters and application
+logs can then help explain the difference.
 
 ### The Pedestal
 
@@ -45,128 +100,7 @@ In a GPU cluster, **the network fabric is the basidium**. The models get the hea
 - **Not a realistic PFC backpressure simulator.** PFC PAUSE flooding is brute-force frame injection — it verifies *"does the switch's PFC watchdog fire correctly under malformed input"*, not realistic buffer-pressure feedback loops driven by actual queue occupancy.
 - **Not for production fabrics.** See the Total Cluster Outage warning below.
 
-**Where it earns its keep:** airgapped lab qualification, firmware / topology regression gates (`--seed` + `--diff` + exit 2), PFC watchdog verification, fail-open detection during bring-up, and CI-style fabric checks for teams that don't have or don't want commercial test gear.
-
-### What's new in v3.0.0: the Rust release
-
-The entire codebase is now Rust. The C sources, the gcc build and the shell
-test suite are gone. A 44-case golden harness checks the Rust build against
-output captured from C v2.6.1: packet bytes and exit codes exactly, reports
-with timing values masked.
-
-- **Exit codes.** Usage errors and incomplete report comparisons exit 1.
-  A measured regression exits 2.
-- **The TUI no longer needs ncurses.** Same keys and overlays, built in.
-- **Unsafe code is denied crate-wide**, with three exceptions: the libpcap
-  bindings (`src/pcap_ffi.rs`), the live send and capture layer
-  (`src/live.rs`) and terminal control (`src/tui.rs`).
-- **Tests:** Offline unit, CLI and parser fuzz smoke tests, the golden
-  harness, and a 39-combination comparison against
-  the C binary (`make precedence`).
-
-**Known gaps against v2.6.1:**
-
-- **Sending uses one thread.** `-t` is still accepted and recorded in
-  reports, but it does not add senders.
-- **NIC statistics are Linux only.** The macOS and BSD reader is not ported.
-- **`--pcap-replay` cannot be combined with `--tui`, `--sweep` or `--scenario`.**
-- **Live performance is unmeasured.** Throughput against the C build still has
-  to be checked on real hardware with `scripts/on-metal.sh`.
-
-### What's new in v2.6.1
-
-Follow-up bug-hunt patch — correctness and contract fixes, no new
-user-facing features. Three sanitizers (ASan, UBSan, TSan) clean on
-selftest and scenario dry-run; 163 regression assertions.
-
-- **`--stop-on-degradation` now exits 2 as documented.** The sweep and
-  TCO gates halted the run on an NCCL busbw regression but left the exit
-  code at 0, so scripted fail-fast gates checking `$? -eq 2` never fired.
-  A dedicated `degradation_detected` flag now drives the exit code, and a
-  stub-NCCL regression test pins the contract (it also gives the
-  fork+execvp subprocess path its first automated coverage).
-- **`--diff` thresholds are sign-tolerant and validated.** A positive or
-  zero `--diff-threshold-*` silently disabled that regression axis (a CI
-  false-pass); `30` and `-30` now both mean "flag a 30% drop", and a
-  non-numeric threshold errors instead of `strtod`-ing to 0.
-- **IGMP membership reports carry a valid RFC 2236 checksum.** A
-  zero/garbage checksum makes compliant snoopers drop every injected
-  report, turning `-M igmp` into a no-op against exactly the hardware
-  being qualified.
-- **A profile that enables a sweep without a valid step is rejected.**
-  It previously bypassed the CLI's `--sweep` validation and reached the
-  sweep thread with `sweep_step=0`, a divide-by-zero (SIGFPE).
-- **Non-finite NCCL busbw no longer corrupts the report.** `inf`/`nan`
-  in the busbw column is dropped at the parser, so the JSON/CSV stay
-  valid (and `--diff` keeps working).
-- **The `-l` JSON event log is now properly escaped** — control bytes
-  and quotes in any event field produce valid JSON, matching the v2.5
-  claim. Minor: `--duration 30sX` (trailing junk after `s`) is rejected,
-  and the report's default `packet_size` reads 60 (the real minimum
-  frame), not 64.
-
-### What's new in v2.6
-
-Bug-hunt patch release — eleven correctness/safety fixes, no new
-user-facing features. Three sanitizers (ASan, UBSan, TSan) clean on
-selftest and scenario dry-run; 136 regression assertions.
-
-- **TCO orchestrator now honors `--stop-on-degradation`.** Pre-2.6
-  measured NCCL busbw and recorded the baseline but never compared
-  against the threshold, so `--scenario` + `--stop-on-degradation 30`
-  silently ran to completion instead of failing fast.
-- **Sweep + scenario reports stop emitting zeroed phantom rows for
-  steps that never ran.** Halted runs now carry
-  `"halted_early": true, "steps_planned": N` so downstream tools can
-  distinguish "halted at step K" from "ran all N".
-- **`--detect` is reliable on Linux again.** A BPF filter was silently
-  dropping the very probe-signature frames the C-level fail-open check
-  was looking for, making the feature non-functional. Filter removed;
-  README documents the macOS-noisy caveat (TX is captured locally on
-  BPF; a planned receiver mode closes the gap).
-- **Stack buffer overflow fixed** (`-J 9216 -V N --qinq M`,
-  ASan-confirmed). Wire-format off-by-one in IPv6 ND solicited-node
-  multicast destination corrected to RFC 4291 §2.7.1.
-- **Rate limiter accuracy at low PPS.** `-r N -t T` with `N < T`
-  emitted `T pps` instead of `N`; period now computed directly as
-  `1e9 ns × threads / total_pps`.
-- **Subprocess-launch hardening.** `nccl-tests` runs through
-  `pipe`+`fork`+`execvp`+`waitpid` instead of `popen()`+`/bin/sh -c`,
-  eliminating shell evaluation of the user-supplied `--nccl-binary`.
-- **Memory-model fix.** `nccl.status` is `_Atomic` with a documented
-  release/acquire invariant; consumers reading `status==DONE` without
-  `nccl_mutex` are now safe on weak-memory archs.
-- **Misaligned `struct ip` access fixed** on aarch64 (UBSan-clean).
-  Worker and selftest buffers use a 4-byte-aligned backing array
-  offset by 2 so the IP header lands on a 4-byte boundary.
-- **`profiles_dir` refuses `/tmp` fallback** when `HOME` is unset and
-  `getpwuid()` fails (was a symlink-following hazard as root).
-  `profiles_list` no longer OOB-writes for filenames longer than the
-  per-name buffer.
-
-See [`CHANGELOG.md`](CHANGELOG.md) for the full list with code locations.
-
-### What's new in v2.5
-
-- **`--diff` companion** — compare two reports step-by-step. Pair with
-  `--seed` for bit-reproducible regression hunts.
-- **`--stop-on-degradation N` / `--stop-on-failopen`** — halt sweeps and
-  scenarios the moment a regression or fail-open is detected. Exits 2,
-  scriptable for fail-fast gates.
-- **`--validate scenario.tco`, `--print-config`, `--list-modes`,
-  `--list-profiles`** — quality-of-life diagnostics for shell scripting and
-  debugging silently-merged profile loads.
-- **`--seed N`, `--ndjson`, `--csv`, `--report-compact`** — deterministic
-  runs and machine-readable output for downstream tooling.
-- **Hardening** — atomic `conf.mode`/`conf.pps`, packed wire-format structs
-  with `_Static_assert`, validated `strtol` everywhere (`-V 5000`,
-  `-T 10.0.0.0/40`, `-S 00:11`, `--duration 5x` now error out instead of
-  corrupting state), `sigaction` + SIGPIPE-ignore, OS-entropy RNG seeding,
-  proper `clock_gettime`-based per-packet rate limiter.
-- **`make test`** — exhaustive offline test runner (163 assertions);
-  `make asan` / `make tsan` for sanitizer rebuilds; `make check` validates
-  every shipped scenario; the man page lints clean with `mandoc -Tlint`.
-- **Bash completion** in `contrib/basidium.bash`.
+**Where it earns its keep:** air-gapped lab qualification, firmware / topology regression gates (`--seed` + `--diff` + exit 2), PFC watchdog verification, fail-open detection during bring-up, and CI-style fabric checks for teams that don't have or don't want commercial test gear.
 
 ### Core Capabilities
 
@@ -209,7 +143,7 @@ graph LR
 - **Targeted Congestion Orchestration (TCO):** Define multi-step, multi-mode congestion scenarios (`.tco` files) that switch between flood modes at runtime while measuring NCCL degradation at each step.
 - **Regression Detection:** Identify performance drift caused by firmware updates, configuration changes, physical layer degradation, or incremental topology changes. `--seed` makes runs bit-reproducible; `--diff` compares two reports step-by-step and exits 2 on threshold breach; `--stop-on-degradation` and `--stop-on-failopen` halt mid-run for fail-fast scripting.
 
-> **Authorization required.** Use only on airgapped hardware you own or have explicit written permission to test. Never run against production infrastructure or equipment belonging to others.
+> **Authorization required.** Use only on air-gapped hardware you own or have explicit written permission to test. Never run against production infrastructure or equipment belonging to others.
 >
 > **Total Cluster Outage (TCO) Warning:** Many modules in this tool — specifically PFC flooding and TCO orchestration — are designed to halt traffic flow. Using these on a live environment will likely trigger a **Total Cluster Outage**. Periodic re-validation is a practical necessity, but it must be conducted in a controlled, isolated environment.
 
@@ -416,7 +350,7 @@ make check-all
 
 **Platform notes:**
 - Linux: NIC statistics are read from `/sys/class/net/`
-- macOS: builds and passes the offline suite. NIC statistics show `n/a`, and `--detect` is unreliable (see below)
+- macOS: offline report comparisons are supported. NIC statistics show `n/a`, and `--detect` is unreliable (see below)
 - FreeBSD / OpenBSD / NetBSD: untested with the Rust build
 - Raw packet injection requires root (`sudo`) on all platforms
 
@@ -934,12 +868,11 @@ flowchart LR
     style FAIL fill:#c33,stroke:#000,color:#fff
 ```
 
-`--seed N` makes the RNG and probe signature deterministic, so the
-packet content of two runs at the same seed is bit-identical — the only
-legitimate source of variance between baseline and today is the fabric
-itself.
+A fixed seed makes the random sequence reproducible. Record the hardware,
+software versions, and workload alongside the baseline because these can
+also affect measured throughput.
 
-**Only exit 0 passes the comparison.** `--diff` exits 1 before printing a
+**Only [exit 0](#report-comparison) passes the comparison.** `--diff` exits 1 before printing a
 table if either report has no steps, marks `halted_early` as true, or has a
 `steps_planned` value that disagrees with its recorded count. It also exits 1
 if the two counts differ, even when every shared step matches. Use a known
@@ -1072,7 +1005,7 @@ src/profiles.rs     named profile save and load, with strict validation
 src/nic_stats.rs    NIC statistics (Linux sysfs)
 src/report.rs       JSON, CSV and compact reports
 src/json.rs         bounded JSON parser used by --diff
-src/diff.rs         --diff regression detection
+src/diff.rs         report completeness checks and regression comparisons
 src/selftest.rs     the 14 built-in --selftest checks
 tests/cli_suite.rs  end-to-end CLI tests
 tests/fuzz_smoke.rs deterministic parser fuzzing
