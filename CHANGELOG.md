@@ -2,19 +2,37 @@
 
 All notable changes to Basidium are documented here.
 
+## Unreleased
+
+### Fixed
+
+- `--diff` now exits 1 before printing a verdict when step counts differ,
+  either report is empty, a run reports an early halt, or the planned
+  count disagrees with the recorded steps. Previously, a matching prefix
+  could pass. Exit 2 still indicates a measured regression.
+- Added [regression tests](src/diff.rs) for a shorter report in either
+  position, empty steps, early halts, and matching and mismatched planned
+  counts. Equally truncated reports without completion metadata still
+  require a known complete baseline.
+
+### Documentation
+
+- Updated the [README](README.md) and [manual](basidium.8) with the
+  comparison exit codes. The README also distinguishes zero external Rust
+  crates from system requirements for air-gapped HPC sites.
+- Recorded how the Rust branch reached `main` in the [roadmap](ROADMAP.md).
+
 ## [3.0.0] — 2026-12-23
 
-The Rust release. The entire codebase is now Rust (`cargo build`,
-edition 2024); every C source, header, the gcc Makefile, and the shell
-test suite are deleted. Behavioral parity with v2.6.1 was proven by the
-44-case golden differential harness (reports, PCAP wire bytes, stdout,
-exit codes) against the frozen C-oracle captures — `make golden` now
-verifies the Rust binary against those captures under `--contract rust`.
+The Rust 2024 implementation replaced the C code and shell test suite.
+The 44 offline cases compare selected behavior with frozen v2.6.1 captures,
+including report structure, PCAP bytes, stdout, and exit codes. They exclude
+timing-dependent values and cannot establish live performance parity.
 
 ### Changed
 - **Language: C → Rust, in full.** Module map: `main.rs` (CLI/signals),
   `builders.rs` (wire formats, RNG), `live.rs` (TX worker, pacing,
-  sniffer, replay), `pcap_ffi.rs` (the only unsafe: libpcap bindings),
+  sniffer, replay), `pcap_ffi.rs` (libpcap bindings),
   `pcapfile.rs` (pure-Rust pcap reader/writer), `engine.rs` (loops,
   sweep/scenario, reports, shared cell), `tco.rs`, `tui.rs`,
   `nccl.rs`, `profiles.rs`, `nic_stats.rs`, `report.rs`, `diff.rs`.
@@ -40,6 +58,7 @@ verifies the Rust binary against those captures under `--contract rust`.
 - Pure-std ANSI TUI with disclaimer/intro/help/profiles overlays.
 
 ### Removed
+- The GitHub Actions workflow. Project checks now run locally.
 - All C sources and headers, `tests/run-all.sh`, `tests/rng_probe.c`,
   the gcc/ncurses/sanitizer build rules, the libncurses dependency.
 

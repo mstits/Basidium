@@ -1,7 +1,18 @@
 # Basidium ROADMAP
 
-Status as of v3.0.0 (2026-12-23): the Rust migration is complete and merged.
-The phase notes below are kept as the record of how it was done.
+## Rust migration status
+
+The v3.0.0 Rust migration is on `main`. GitHub marks
+[PR #1](https://github.com/mstits/Basidium/pull/1) as closed without a merge.
+The final `rust-cutover` commit
+[`700d92d`](https://github.com/mstits/Basidium/commit/700d92d1f84959a4b47b521ef04984e8ea06d44d)
+and [`9f226ab` on `main`](https://github.com/mstits/Basidium/commit/9f226ab5f0b274aa737096de25ac82afe1975ff1)
+have the same Git tree. Every tracked file at the tip of the PR was therefore
+present on `main` before the follow-up changes. No separate merge is pending.
+
+The [changelog](CHANGELOG.md) tracks subsequent changes, including the
+stricter checks for incomplete reports. The migration phases below are a
+historical record. Live hardware validation remains open.
 
 ## Open Items
 

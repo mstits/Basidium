@@ -43,13 +43,13 @@ and terminal control.
 | Platform support | Linux exposes NIC statistics. macOS supports offline comparisons. | NIC counters are unavailable on macOS and BSD. The Rust build is untested on BSD. |
 | Replay | File replay runs separately from interactive sessions. | Replay cannot be combined with the dashboard, sweeps, or scenarios. |
 
-See the [roadmap](ROADMAP.md) for open work and the [changelog](CHANGELOG.md)
+Project checks run locally. See the [roadmap](ROADMAP.md) for the branch
+history and open work, and the [changelog](CHANGELOG.md)
 for the Rust migration and earlier C releases.
 
 ### Report comparison
 
-The latest change on `main` prevents a matching prefix from passing when
-one report ends early. For example, if a baseline contains ten steps and
+Both reports must have the same number of steps. If a baseline has ten and
 the new report contains nine, `--diff` exits 1 even if all nine match.
 The [regression tests](src/diff.rs) cover both report orders, empty runs,
 early halts, and mismatches between planned and recorded counts.
