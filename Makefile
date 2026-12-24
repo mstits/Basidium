@@ -1,4 +1,4 @@
-# Basidium — Rust build (v3.0.0-alpha.0; version() pins 2.6.1 until cutover stamp)
+# Basidium build. Thin wrapper around cargo.
 #
 # The C toolchain is gone: every module of basidium.c/flood.c/nccl.c/tco.c/
 # profiles.c/nic_stats.c/report.c/diff.c/tui.c now lives in src/*.rs, the C
@@ -11,11 +11,14 @@ RELEASE := target/release/basidium
 
 all: $(TARGET)
 
+# Both binaries are phony: cargo decides what is stale, not make.
 $(TARGET):
 	cargo build
 
-release:
+$(RELEASE):
 	cargo build --release
+
+release: $(RELEASE)
 
 # Built-in validation suite (14 checks, byte-identical to the C port).
 selftest: $(TARGET)
@@ -60,7 +63,6 @@ check-all: test golden
 PREFIX  ?= /usr/local
 
 install: $(RELEASE)
-	cargo build --release
 	install -d $(DESTDIR)$(PREFIX)/sbin
 	install -m 755 $(RELEASE) $(DESTDIR)$(PREFIX)/sbin/basidium
 	install -d $(DESTDIR)$(PREFIX)/share/man/man8
@@ -81,4 +83,5 @@ clean:
 	cargo clean
 	rm -f basidium-*.json *.pcap
 
-.PHONY: all release selftest check test golden check-all install uninstall clean
+.PHONY: all release selftest check test golden precedence check-all install \
+        uninstall clean $(TARGET) $(RELEASE)

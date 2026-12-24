@@ -229,7 +229,7 @@ pub struct SysfsNic;
 
 impl NicSampler for SysfsNic {
     fn read(&mut self, interface: &str) -> Option<crate::nic_stats::NicStats> {
-        crate::nic_stats::read_linux(interface, "/sys/class/net")
+        crate::nic_stats::read_linux(interface, crate::nic_stats::SYS_NET_ROOT)
     }
 }
 

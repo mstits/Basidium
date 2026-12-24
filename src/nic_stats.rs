@@ -1,11 +1,9 @@
 //! Port of `nic_stats.c`'s Linux sysfs reader.
 //!
 //! Phase 1 scope: the Linux branch (`/sys/class/net/<iface>/statistics/`)
-//! is pure std and fully testable against a synthetic sysfs root.  The
-//! macOS/BSD `getifaddrs` branch and the unknown-platform stub are Phase 3
-//! shim material (unsafe FFI, like pcap); until then the engine wires the
-//! Linux reader on Linux targets and reports "stats unavailable" elsewhere
-//! — the C tool on macOS already degrades the same way for sysfs paths.
+//! is pure std and fully testable against a synthetic sysfs root.  The C
+//! tool also read counters through `getifaddrs` on macOS and the BSDs.  That
+//! branch is not ported, so those platforms report "stats unavailable".
 //!
 //! Documented divergences from C (amendments, not drift):
 //! - **Interface names are validated**: C formats the iface straight into
@@ -18,6 +16,9 @@
 //! - **No 256-byte path cap**: names are bounded by validation instead.
 
 use std::path::Path;
+
+/// The production sysfs root for [`read_linux`].
+pub const SYS_NET_ROOT: &str = "/sys/class/net";
 
 /// NIC TX/RX counters (C `struct nic_stats`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -53,7 +54,7 @@ pub fn iface_name_safe(iface: &str) -> bool {
 }
 
 /// Port of the Linux `nic_stats_read` (nic_stats.c:19-42) against a sysfs
-/// root (pass `/sys/class/net` in production; tests pass a synthetic tree).
+/// root (pass [`SYS_NET_ROOT`] in production; tests pass a synthetic tree).
 /// `None` = unavailable (C's -1): unsafe interface name, or any missing or
 /// unparseable counter — matching C's accumulate-and-fail (`r |= …`); the
 /// engine treats it as "stats unavailable" exactly as it treats C's -1.

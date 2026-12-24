@@ -1,0 +1,4 @@
+# The version every local gate runs on. Fix any new lints in the commit that bumps it.
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]

@@ -733,8 +733,8 @@ impl Tui {
         }
         cv.put(HEADER_H + 7, 3, C_DIM, "pps");
         self.draw_sparkline(cv, HEADER_H + 7, 8, stats_w.saturating_sub(9));
-        // NIC stats (nic_stats.c — Linux sysfs; macOS shows n/a like C).
-        match crate::nic_stats::read_linux(&self.cfg.interface, "/sys") {
+        // NIC stats (Linux sysfs only; other platforms show n/a).
+        match crate::nic_stats::read_linux(&self.cfg.interface, crate::nic_stats::SYS_NET_ROOT) {
             Some(_) => {
                 // Delta needs a previous sample; C shows the delta since
                 // the last read.  Keep a simple one-second delta here.
@@ -1057,7 +1057,7 @@ impl Tui {
                 "KEY          ACTION",
                 "   s / Enter    Begin injecting frames",
                 "   Space        Pause or resume mid-session",
-                "   q            Quit (stops all worker threads)",
+                "   q            Quit (stops sending)",
                 "",
                 "The status badge (top-right) shows:",
                 "   STANDBY  RUNNING  PAUSED",
@@ -1638,7 +1638,7 @@ static HELP_LINES: &[&str] = &[
     "  --pfc-quanta <val>   Pause quanta 0-65535 (default: 65535)",
     "INTERFACE & PERFORMANCE",
     "  -i <iface>   Network interface (required)",
-    "  -t <num>     Worker threads (default: 1, max: 16)",
+    "  -t <num>     Accepted (1-16); sending uses one thread",
     "  -r <pps>     Rate limit in pps (0 = unlimited)",
     "  -J <bytes>   Frame size 60-9216 bytes",
     "  -n <count>   Stop after N packets",
@@ -1650,7 +1650,7 @@ static HELP_LINES: &[&str] = &[
     "  -U           Allow multicast source MACs",
     "  -R           Randomize DHCP client MAC independently",
     "OUTPUT & LOGGING",
-    "  -v              Verbose per-thread startup and live PPS",
+    "  -v              Verbose startup and live PPS",
     "  -l <file>       JSON event log file",
     "  --report [file] Write JSON session report on exit",
     "                  Default: basidium-<timestamp>.json",

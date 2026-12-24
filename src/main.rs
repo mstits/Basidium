@@ -1,9 +1,9 @@
-//! Basidium Rust binary — the full CLI (Phase 3).
+//! The Basidium command line.
 //!
 //! A faithful port of the C getopt loop (basidium.c:339-712): long options
 //! with `=`/space forms and unambiguous-prefix matching, bundled short
 //! options, the exact `parse_long_range`/`strtoull`/`strtod`/sscanf
-//! semantics, and the byte-exact `usage()` text.  The offline engine
+//! semantics, and the `usage()` text.  The offline engine
 //! (`--dry-run`, `--pcap-out`, `--sweep`, `--scenario`, `--report`, `--csv`,
 //! `--ndjson`) drives `engine::run_offline`; `--diff`, `--profile`,
 //! `--list-profiles`, `--print-config`, `--validate` are the Phase-1
@@ -11,11 +11,7 @@
 //!
 //! Exit contract (AUDIT H4 amendment): usage/validation errors exit 1 in
 //! the Rust build (C exits 2, colliding with "exit 2 means regression");
-//! regression/fail-open/degradation/diff-breach stay exit 2.  Live
-//! injection, the sniffer (`-L`/`-A`/`--detect`), `--pcap-replay`, `--tui`
-//! and `--selftest` refuse loudly with exit 1 until their Phase 3b/4/5
-//! units land.  The C tool remains the oracle for everything not yet
-//! migrated.
+//! regression/fail-open/degradation/diff-breach stay exit 2.
 
 // The CLI is a line-for-line port of basidium.c's getopt loop: the numeric
 // casts wrap and truncate exactly like strtol/strtoull/strtod (pinned by
@@ -1402,7 +1398,7 @@ const USAGE: &str = concat!(
     "  --pfc-quanta <val>   PFC pause quanta 0-65535 (default: 65535 = max)\n\n",
     "\x1b[1mINTERFACE & PERFORMANCE:\x1b[0m\n",
     "  -i <iface>   Network interface (required)\n",
-    "  -t <num>     Worker threads (default: 1, max: 16)\n",
+    "  -t <num>     Accepted for compatibility (1-16); sending uses one thread\n",
     "  -r <pps>     Rate limit in packets/sec (0 = unlimited)\n",
     "  -J <bytes>   Frame size 60-9216 bytes (jumbo frame support)\n",
     "  -n <count>   Stop after N packets\n\n",
@@ -1414,9 +1410,9 @@ const USAGE: &str = concat!(
     "  -U           Allow multicast source MACs\n",
     "  -R           Randomize DHCP client MAC independently\n\n",
     "\x1b[1mOUTPUT & LOGGING:\x1b[0m\n",
-    "  -v              Verbose: per-thread startup and live PPS\n",
+    "  -v              Verbose: startup and live PPS\n",
     "  -l <file>       JSON event log file\n",
-    "  --tui           Interactive ncurses TUI (iptraf-ng style)\n",
+    "  --tui           Interactive dashboard (iptraf-ng style)\n",
     "  --report [file] Write JSON session report on exit\n",
     "                  Default filename: basidium-<timestamp>.json\n\n",
     "\x1b[1mRATE SWEEP:\x1b[0m\n",
